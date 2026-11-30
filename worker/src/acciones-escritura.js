@@ -4,7 +4,7 @@ import {
   _confirmarIdempotencia,
   _liberarIdempotencia,
   _validarSupervisorYSupernumerario,
-  _localizarValidacionEan,
+  _resolverEanRegistro,
   _obtenerDatosPedido,
   _obtenerProcesoValidado,
   _buscarCedulaPorNombre,
@@ -119,10 +119,6 @@ export const accionesEscritura = {
       const pedido = await _resolverPedido(env, payload.pedido);
       if (!pedido) throw new Error("Falta el número de pedido.");
 
-      let codigoEan = String(payload.codigoEan || "").trim();
-      if (!codigoEan)
-        throw new Error("Falta escanear el código EAN del producto.");
-
       const { coordinador, supernumerario } =
         await _validarSupervisorYSupernumerario(
           env,
@@ -142,11 +138,16 @@ export const accionesEscritura = {
         throw new Error("Total de unidades inválido.");
       if (!Number.isInteger(total)) throw new Error(MSG_UNIDADES_ENTERAS);
 
-      const validacion = await _localizarValidacionEan(env, pedido, codigoEan);
+      // El EAN lo decide _resolverEanRegistro: solo se exige escanear si el
+      // pedido tiene varias filas en Validación; en etapas sale del proceso.
+      const { validacion } = await _resolverEanRegistro(env, pedido, {
+        ean: payload.codigoEan,
+        proceso: payload.proceso,
+      });
       // De aquí en adelante se usa el EAN tal como quedó en D1 (ean_producto),
       // no el crudo del escáner — evita que el "0" del preamble UPC-A rompa
       // la reserva/INSERT si el catálogo tiene la otra forma.
-      codigoEan = validacion.ean_producto;
+      const codigoEan = validacion.ean_producto;
       const unidadesEsperadas = validacion.unidades_totales;
       const sublinea = validacion.sublinea;
       const datosPedido = await _obtenerDatosPedido(env, pedido, sublinea);
@@ -371,7 +372,8 @@ export const accionesEscritura = {
       ]);
 
       const resultadosBatch = await env.DB.batch(statements);
-      const respuestaFinal = { success: true, loteId };
+      // ean: el EAN donde quedó el registro, para el aviso del formulario.
+      const respuestaFinal = { success: true, loteId, ean: codigoEan };
 
       // Igual que en el flujo del operario: después del batch y aislado.
       if (pedidoCompleto) {
@@ -467,17 +469,18 @@ export const accionesEscritura = {
 
       const pedido = await _resolverPedido(env, payload.pedido);
       if (!pedido) throw new Error("Falta el número de pedido.");
-      let codigoEan = String(payload.codigoEan || "").trim();
-      if (!codigoEan)
-        throw new Error("Falta escanear el código EAN del producto.");
 
       const total = Number(payload.unidadesProcesadas);
       if (!Number.isFinite(total) || total < 0)
         throw new Error("Unidades procesadas inválidas.");
       if (!Number.isInteger(total)) throw new Error(MSG_UNIDADES_ENTERAS);
 
-      const validacion = await _localizarValidacionEan(env, pedido, codigoEan);
-      codigoEan = validacion.ean_producto;
+      // Misma regla que submitRegistro (ver _resolverEanRegistro).
+      const { validacion } = await _resolverEanRegistro(env, pedido, {
+        ean: payload.codigoEan,
+        proceso: payload.proceso,
+      });
+      const codigoEan = validacion.ean_producto;
       const unidadesEsperadas = validacion.unidades_totales;
       const sublinea = validacion.sublinea;
       const datosPedido = await _obtenerDatosPedido(env, pedido, sublinea);
@@ -733,6 +736,7 @@ export const accionesEscritura = {
       const respuestaFinal = {
         success: true,
         loteId,
+        ean: codigoEan,
         fecha,
         horaInicio,
         horaFin,
@@ -963,15 +967,23 @@ export const accionesEscritura = {
 
     // Pedido y EAN DESTINO: si el payload no los trae, se conserva el par
     // actual. El EAN se canoniza contra Validación, así que el preámbulo
-    // UPC-A del escáner no abre un par distinto.
+    // UPC-A del escáner no abre un par distinto. Con la regla de
+    // _resolverEanRegistro: sin EAN y en otro pedido, va a su única fila; en
+    // un pedido por etapas sale del proceso (cambiar el proceso puede mover el
+    // registro de etapa).
     const pedido = payload.pedido
       ? await _resolverPedido(env, payload.pedido)
       : pedidoOrigen;
     if (!pedido) throw new Error("Falta el número de pedido.");
-    const validacionDestino = await _localizarValidacionEan(
+    const { validacion: validacionDestino } = await _resolverEanRegistro(
       env,
       pedido,
-      String(payload.ean || "").trim() || eanOrigen,
+      {
+        ean:
+          String(payload.ean || "").trim() ||
+          (pedido === pedidoOrigen ? eanOrigen : ""),
+        proceso: payload.proceso,
+      },
     );
     const ean = validacionDestino.ean_producto;
     const seMueve = pedido !== pedidoOrigen || ean !== eanOrigen;

@@ -1,7 +1,9 @@
 // Acciones de solo lectura — traducción mecánica de code.js a D1.
 
 import {
-  _localizarValidacionEan,
+  _modoEanPedido,
+  _msgPedidoSinEan,
+  _resolverEanRegistro,
   _fechaHoyBogota,
   _ahoraBogota,
   TURNO_POR_DEFECTO,
@@ -144,19 +146,37 @@ export const accionesLectura = {
     };
   },
 
+  // Lo que el formulario necesita para el campo EAN (ver _modoEanPedido):
+  // - { pedido }: modoEan y, si no hay que escanear, las cifras del EAN que
+  //   usará el registro;
+  // - { pedido, ean }: las cifras de ese EAN, como siempre;
+  // - { pedido, proceso } en un pedido por etapas: la etapa del proceso.
   async obtenerDatosValidacion(datos, env) {
     const pedido = await _resolverPedido(env, datos.pedido);
     const ean = String(datos.ean || "").trim();
+    const proceso = String(datos.proceso || "").trim();
 
-    let row;
+    let modo = "";
+    let resuelto;
     try {
-      row = await _localizarValidacionEan(env, pedido, ean);
+      modo = (await _modoEanPedido(env, pedido)).modo;
+      if (modo === "sinEan") throw new Error(_msgPedidoSinEan(pedido));
+      if ((modo === "escanear" && !ean) || (modo === "etapas" && !proceso))
+        return { success: true, modoEan: modo };
+      resuelto = await _resolverEanRegistro(env, pedido, { ean, proceso });
     } catch (err) {
-      return { success: false, message: err.message };
+      return { success: false, modoEan: modo, message: err.message };
     }
+    const row = resuelto.validacion;
+    const p = resuelto.proceso;
 
     return {
       success: true,
+      modoEan: modo,
+      ean: row.ean_producto,
+      // Solo en etapas: el proceso elegido y su etapa (null si no cuenta).
+      etapa:
+        p && p.etapaEan ? { orden: p.ordenEtapa, proceso: p.nombre } : null,
       subLinea: row.sublinea,
       unidadesEsperadas: row.sin_limite ? null : row.unidades_totales,
       sinLimite: row.sin_limite === 1,

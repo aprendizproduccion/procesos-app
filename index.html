@@ -908,7 +908,8 @@
       /* Inactivo */
       .btn-submit:disabled,
       .btn-gv-mini:disabled,
-      .btn-instructivo:disabled {
+      .btn-instructivo:disabled,
+      .add-row button:disabled {
         background: var(--gv-platinum);
         color: var(--gv-texto-suave);
         border-color: var(--gv-borde);
@@ -2928,7 +2929,9 @@
             autocomplete="off"
             enterkeyhint="done"
           />
-          <button type="button" onclick="confirmarEan()">Confirmar</button>
+          <button type="button" id="btnConfirmarEan" onclick="confirmarEan()">
+            Confirmar
+          </button>
         </div>
         <div
           id="eanConfirmado"
@@ -3116,7 +3119,11 @@
           autocomplete="off"
           enterkeyhint="done"
         />
-        <button type="button" onclick="confirmarEanOperario()">
+        <button
+          type="button"
+          id="opBtnConfirmarEan"
+          onclick="confirmarEanOperario()"
+        >
           Confirmar
         </button>
       </div>
@@ -5614,6 +5621,12 @@
       let pedidoRegistroEnEdicion = "";
       let pedidoOriginalEnEdicion = "";
       let eanOriginalEnEdicion = "";
+      let procesoOriginalEnEdicion = "";
+      // Modo EAN del pedido destino (ver MODO_EAN): sin EAN que escanear, el
+      // campo queda desactivado y el Worker decide el EAN.
+      let modoEanEdicion = "";
+      let modoEanEdicionMensaje = "";
+      let modoEanEdicionToken = 0;
       let snapshotFormularioEdicion = "";
 
       function buscarRegistrosParaEditar() {
@@ -5739,9 +5752,11 @@
         pedidoRegistroEnEdicion = registro.pedido;
         pedidoOriginalEnEdicion = registro.pedido;
         eanOriginalEnEdicion = registro.ean || "";
+        procesoOriginalEnEdicion = registro.proceso || "";
         document.getElementById("editPedido").value = registro.pedido || "";
         document.getElementById("editEan").value = registro.ean || "";
         document.getElementById("editMovimientoHint").style.display = "none";
+        _consultarModoEanEdicion();
 
         document.getElementById("editSuplementoMin").innerHTML =
           _generarOpcionesSuplemento();
@@ -5906,8 +5921,16 @@
             '<div class="msg err">Indica el número de pedido.</div>';
           return;
         }
-        const eanEdit = document.getElementById("editEan").value.trim();
-        if (!eanEdit) {
+        const eanNoNecesario =
+          modoEanEdicion === "auto" || modoEanEdicion === "etapas";
+        const eanEdit = eanNoNecesario
+          ? ""
+          : document.getElementById("editEan").value.trim();
+        if (modoEanEdicion === "sinEan") {
+          alertaDiv.innerHTML = `<div class="msg err">${escapeHtml(modoEanEdicionMensaje)}</div>`;
+          return;
+        }
+        if (!eanEdit && !eanNoNecesario) {
           alertaDiv.innerHTML =
             '<div class="msg err">Indica el código EAN.</div>';
           return;
@@ -6384,6 +6407,8 @@
           opPedidoValidado =
             "";
         unidadesEsperadas = unidadesRestantes = rolActual = null;
+        _reiniciarModoEan("admin");
+        _reiniciarModoEan("op");
         opHoraInicioCadena = "";
         opHoraCaptura = "";
         opHoraCapturaEn = 0;
@@ -6784,7 +6809,47 @@
         document
           .getElementById("editProceso")
           .dispatchEvent(new Event("change"));
+        if (canonico !== modoEanEdicionPedido) _consultarModoEanEdicion();
         _actualizarAvisoMovimiento();
+      }
+
+      let modoEanEdicionPedido = "";
+
+      function _consultarModoEanEdicion() {
+        const input = document.getElementById("editEan");
+        const pedido = pedidoCanonico(
+          document.getElementById("editPedido").value,
+        );
+        const token = ++modoEanEdicionToken;
+        modoEanEdicion = "";
+        modoEanEdicionMensaje = "";
+        modoEanEdicionPedido = pedido;
+        input.disabled = false;
+        input.placeholder = "Escanea o escribe el EAN";
+        if (!pedido) return;
+        llamarAPI("obtenerDatosValidacion", { pedido: pedido })
+          .then(function (res) {
+            if (token !== modoEanEdicionToken) return;
+            modoEanEdicion = res.modoEan || "";
+            modoEanEdicionMensaje = res.success ? "" : res.message || "";
+            const noNecesario =
+              modoEanEdicion === "auto" || modoEanEdicion === "etapas";
+            input.disabled = noNecesario || modoEanEdicion === "sinEan";
+            if (noNecesario) {
+              // En el mismo pedido se deja ver el EAN actual, solo de lectura.
+              input.value =
+                pedido === pedidoOriginalEnEdicion ? eanOriginalEnEdicion : "";
+              input.placeholder =
+                modoEanEdicion === "auto"
+                  ? "Este pedido no necesita EAN"
+                  : "La etapa sale del proceso";
+            }
+            if (modoEanEdicion === "sinEan")
+              document.getElementById("editAlerta").innerHTML =
+                `<div class="msg err">${escapeHtml(modoEanEdicionMensaje)}</div>`;
+            _actualizarAvisoMovimiento();
+          })
+          .catch(function () {});
       }
 
       function _actualizarAvisoMovimiento() {
@@ -6792,7 +6857,26 @@
         const pedidoAhora = pedidoCanonico(
           document.getElementById("editPedido").value,
         );
-        const eanAhora = document.getElementById("editEan").value.trim();
+        const eanNoNecesario =
+          modoEanEdicion === "auto" || modoEanEdicion === "etapas";
+        const eanAhora = eanNoNecesario
+          ? ""
+          : document.getElementById("editEan").value.trim();
+        const procesoAhora = document
+          .getElementById("editProceso")
+          .value.trim();
+        // En un pedido por etapas, otro proceso puede ser otra etapa.
+        const cambiaEtapa =
+          modoEanEdicion === "etapas" &&
+          pedidoAhora === pedidoOriginalEnEdicion &&
+          normalizarPedido(procesoAhora) !==
+            normalizarPedido(procesoOriginalEnEdicion);
+        if (cambiaEtapa) {
+          hint.textContent =
+            "Si el proceso nuevo suma a otra etapa, las unidades de este registro pasan a esa etapa. Si no tiene cupo, el guardado se bloquea.";
+          hint.style.display = "block";
+          return;
+        }
         const mueve =
           (!!pedidoAhora && pedidoAhora !== pedidoOriginalEnEdicion) ||
           (!!eanAhora && eanAhora !== eanOriginalEnEdicion);
@@ -6809,7 +6893,11 @@
           " y se sumarán a " +
           (pedidoAhora || "—") +
           " / " +
-          (eanAhora || "—") +
+          (modoEanEdicion === "auto"
+            ? "su único EAN"
+            : modoEanEdicion === "etapas"
+              ? "la etapa del proceso"
+              : eanAhora || "—") +
           ". Si el EAN destino no tiene cupo, el guardado se bloquea.";
         hint.style.display = "block";
       }
@@ -6891,6 +6979,7 @@
             hint.innerHTML =
               '<span style="color:#991b1b;">⚠ Ese proceso no existe o no está asignado a este pedido.</span>';
           }
+          _actualizarAvisoMovimiento();
         });
 
       // Debe coincidir con DIAS_MAX_ATRAS_REGISTRO en d1-negocio.js.
@@ -7135,8 +7224,188 @@
         return perdido;
       }
 
+      // ---------------- MODO DEL CAMPO EAN (pendiente 17 y E2) ----------------
+      // El Worker dice si el pedido necesita EAN (obtenerDatosValidacion con
+      // solo el pedido). "escanear" deja el campo como siempre; "auto" (una
+      // sola fila en Validación) y "etapas" (el EAN sale del proceso) lo
+      // desactivan, porque el registro se guarda sin él; "sinEan" bloquea el
+      // envío. El Worker aplica la misma regla al guardar.
+      const PLACEHOLDER_EAN = "Apunta el escáner aquí y dispara";
+      const MODO_EAN = {
+        admin: {
+          pedido: "pedido",
+          proceso: "proceso",
+          input: "eanInput",
+          boton: "btnConfirmarEan",
+          confirmado: "eanConfirmado",
+          alerta: "alertaEan",
+          modo: "",
+          pedidoModo: "",
+          mensaje: "",
+          alertaPropia: false,
+          token: 0,
+          espera: null,
+        },
+        op: {
+          pedido: "opPedido",
+          proceso: "opProceso",
+          input: "opEanInput",
+          boton: "opBtnConfirmarEan",
+          confirmado: "opEanConfirmado",
+          alerta: "opAlertaEan",
+          modo: "",
+          pedidoModo: "",
+          mensaje: "",
+          alertaPropia: false,
+          token: 0,
+          espera: null,
+        },
+      };
+
+      function _eanNoNecesario(clave) {
+        const modo = MODO_EAN[clave].modo;
+        return modo === "auto" || modo === "etapas";
+      }
+
+      function _pintarCampoEan(f, desactivado, placeholder) {
+        const input = document.getElementById(f.input);
+        input.disabled = desactivado;
+        document.getElementById(f.boton).disabled = desactivado;
+        input.placeholder = placeholder;
+        if (desactivado) {
+          input.value = "";
+          document.getElementById(f.confirmado).style.display = "none";
+        }
+      }
+
+      // Vuelve al campo normal y olvida las cifras que trajo el modo.
+      function _reiniciarModoEan(clave) {
+        const f = MODO_EAN[clave];
+        clearTimeout(f.espera);
+        f.token++;
+        const conCifras = f.modo === "auto" || f.modo === "etapas";
+        f.modo = "";
+        f.pedidoModo = "";
+        f.mensaje = "";
+        _pintarCampoEan(f, false, PLACEHOLDER_EAN);
+        // Solo se borra el aviso que puso este módulo (el de "Cambiaste el
+        // número de pedido" es del escáner y se queda).
+        if (f.alertaPropia) document.getElementById(f.alerta).innerHTML = "";
+        f.alertaPropia = false;
+        if (conCifras && clave === "admin") {
+          unidadesEsperadas = null;
+          unidadesRestantes = null;
+          ejecutarValidacionCantidades();
+        }
+      }
+
+      // El campo de pedido dispara "input" en cada tecla: se pregunta después
+      // de una pausa, y solo si el pedido cambió.
+      function _programarModoEan(clave) {
+        const f = MODO_EAN[clave];
+        const pedido = pedidoCanonico(document.getElementById(f.pedido).value);
+        if (f.modo && pedido === f.pedidoModo) return;
+        _reiniciarModoEan(clave);
+        if (!pedido) return;
+        f.espera = setTimeout(() => _consultarModoEan(clave), 400);
+      }
+
+      function _consultarModoEan(clave) {
+        const f = MODO_EAN[clave];
+        const pedido = pedidoCanonico(document.getElementById(f.pedido).value);
+        if (!pedido) return;
+        const token = ++f.token;
+        const proceso = procesoDe(
+          document.getElementById(f.proceso).value.trim(),
+          pedido,
+        );
+        llamarAPI("obtenerDatosValidacion", {
+          pedido: pedido,
+          proceso: proceso ? proceso.nombre : "",
+        })
+          .then(function (res) {
+            if (token === f.token) _aplicarModoEan(clave, pedido, res);
+          })
+          .catch(function () {
+            // Sin respuesta, el campo queda como siempre y el Worker decide.
+            if (token === f.token) _reiniciarModoEan(clave);
+          });
+      }
+
+      function _aplicarModoEan(clave, pedido, res) {
+        const f = MODO_EAN[clave];
+        const alerta = document.getElementById(f.alerta);
+        f.pedidoModo = pedido;
+        f.mensaje = "";
+        if (!res.success) {
+          f.modo = res.modoEan === "sinEan" ? "sinEan" : "";
+          f.mensaje = res.message || "";
+          _pintarCampoEan(f, f.modo === "sinEan", PLACEHOLDER_EAN);
+          alerta.innerHTML = `<div class="msg err">AVISO: ${escapeHtml(f.mensaje)}</div>`;
+          f.alertaPropia = true;
+          return;
+        }
+        f.modo = res.modoEan || "";
+        if (f.modo === "escanear" || !f.modo) {
+          _pintarCampoEan(f, false, PLACEHOLDER_EAN);
+          return;
+        }
+        let texto;
+        if (f.modo === "auto") {
+          _pintarCampoEan(f, true, "Este pedido no necesita EAN");
+          texto =
+            "Este pedido no necesita EAN: no lo escanees, el registro se guarda solo" +
+            (res.sinLimite ? " (sin límite de unidades)." : ".");
+        } else {
+          _pintarCampoEan(f, true, "La etapa sale del proceso");
+          if (!res.ean) {
+            texto =
+              "Pedido por etapas: no necesita EAN. Elige el proceso y las unidades suman a su etapa.";
+          } else if (res.etapa) {
+            texto =
+              "Pedido por etapas, no necesita EAN. Etapa " +
+              res.etapa.orden +
+              " · " +
+              res.etapa.proceso +
+              ": quedan " +
+              res.restantes +
+              " de " +
+              res.unidadesEsperadas +
+              ".";
+          } else {
+            texto =
+              "Pedido por etapas, no necesita EAN. Este proceso no suma a ninguna etapa (no cuenta unidades).";
+          }
+        }
+        alerta.innerHTML = `<div class="msg info">${escapeHtml(texto)}</div>`;
+        f.alertaPropia = true;
+        if (clave === "admin") {
+          codigoEan = "";
+          unidadesEsperadas = res.ean ? res.unidadesEsperadas : null;
+          unidadesRestantes = res.ean ? res.restantes : null;
+          ejecutarValidacionCantidades();
+          cargarResumenPedido(pedido);
+        } else {
+          opCodigoEan = "";
+        }
+      }
+
+      ["admin", "op"].forEach(function (clave) {
+        const f = MODO_EAN[clave];
+        document
+          .getElementById(f.pedido)
+          .addEventListener("input", () => _programarModoEan(clave));
+        // En etapas, el proceso decide la etapa: se vuelve a preguntar.
+        document.getElementById(f.proceso).addEventListener("change", () => {
+          if (MODO_EAN[clave].modo === "etapas") _consultarModoEan(clave);
+        });
+        // Pedido recuperado del borrador al cargar la página.
+        _programarModoEan(clave);
+      });
+
       // ---------------- EVENTOS DEL ESCÁNER EAN ----------------
       function confirmarEan() {
+        if (_eanNoNecesario("admin")) return;
         const valor = eanInput.value.trim();
         const pedidoVal = pedidoCanonico(pedidoInput.value);
 
@@ -7498,7 +7767,7 @@
 
         const payload = {
           pedido: pedidoCanonico(document.getElementById("pedido").value),
-          codigoEan: codigoEan,
+          codigoEan: _eanNoNecesario("admin") ? "" : codigoEan,
           coordinador: document.getElementById("coordinador").value.trim(),
           supernumerario: document
             .getElementById("supernumerario")
@@ -7526,7 +7795,9 @@
           );
         if (!payload.pedido)
           return mostrarMsg("Falta el número de pedido.", false);
-        if (!payload.codigoEan)
+        if (MODO_EAN.admin.modo === "sinEan")
+          return mostrarMsg(MODO_EAN.admin.mensaje, false);
+        if (!payload.codigoEan && !_eanNoNecesario("admin"))
           return mostrarMsg(
             "Falta escanear el código EAN del producto.",
             false,
@@ -7567,7 +7838,7 @@
                 "Pedido: " +
                   payload.pedido +
                   "\nEAN: " +
-                  payload.codigoEan +
+                  (res.ean || payload.codigoEan) +
                   "\nProceso: " +
                   payload.proceso +
                   "\nUnidades: " +
@@ -7593,6 +7864,8 @@
                 document.getElementById("pedido").value,
               );
               if (pedidoActual) cargarResumenPedido(pedidoActual);
+              // Sin EAN escaneado: refresca lo que le falta a su EAN o etapa.
+              if (_eanNoNecesario("admin")) _consultarModoEan("admin");
             } else {
               mostrarMsg("Error: " + res.message, false);
             }
@@ -12652,6 +12925,7 @@
         });
 
       function confirmarEanOperario() {
+        if (_eanNoNecesario("op")) return;
         const input = document.getElementById("opEanInput");
         const valor = input.value.trim();
         const pedidoVal = pedidoCanonico(
@@ -12813,7 +13087,7 @@
             .getElementById("opSupernumerario")
             .value.trim(),
           pedido: pedidoCanonico(document.getElementById("opPedido").value),
-          codigoEan: opCodigoEan,
+          codigoEan: _eanNoNecesario("op") ? "" : opCodigoEan,
           proceso: procesoValidoOperario()
             ? procesoValidoOperario().nombre
             : document.getElementById("opProceso").value.trim(),
@@ -12828,7 +13102,9 @@
         };
         if (!payload.pedido)
           return mostrarMsgOperario("Falta el número de pedido.", false);
-        if (!payload.codigoEan)
+        if (MODO_EAN.op.modo === "sinEan")
+          return mostrarMsgOperario(MODO_EAN.op.mensaje, false);
+        if (!payload.codigoEan && !_eanNoNecesario("op"))
           return mostrarMsgOperario("Falta escanear el EAN.", false);
         if (!payload.proceso)
           return mostrarMsgOperario("Falta seleccionar el proceso.", false);
@@ -12903,7 +13179,7 @@
                 "Pedido: " +
                   payload.pedido +
                   "\nEAN: " +
-                  payload.codigoEan +
+                  (res.ean || payload.codigoEan) +
                   "\nProceso: " +
                   payload.proceso +
                   "\nHoras: " +
@@ -12960,6 +13236,7 @@
         opPedidoValidado = "";
         document.getElementById("opEanConfirmado").style.display = "none";
         document.getElementById("opAlertaEan").innerHTML = "";
+        _reiniciarModoEan("op");
         document.getElementById("opSuplementoMin").value = "0";
         document.getElementById("opUnidades").value = "";
         document.getElementById("opAlertaUnidades").innerHTML = "";

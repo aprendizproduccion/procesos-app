@@ -235,7 +235,8 @@ export async function _obtenerProcesoValidado(env, nombreProceso, pedido) {
   const nombre = String(nombreProceso || "").trim();
   if (!nombre) throw new Error("Falta seleccionar el proceso.");
   const row = await env.DB.prepare(
-    "SELECT nombre_proceso AS nombre, unidades_hora_estandar AS unidadesHora FROM procesos " +
+    "SELECT nombre_proceso AS nombre, unidades_hora_estandar AS unidadesHora, " +
+      "etapa_ean AS etapaEan, orden_etapa AS ordenEtapa FROM procesos " +
       "WHERE lower(nombre_proceso) = lower(?) AND numero_pedido = ?",
   )
     .bind(nombre, pedido)
@@ -249,6 +250,66 @@ export async function _obtenerProcesoValidado(env, nombreProceso, pedido) {
         ".",
     );
   return row;
+}
+
+// Cómo saca el registro su EAN (pendiente 17 y E2 de etapas). Solo se pide
+// escanear cuando hay que elegir entre varias filas de Validación:
+// - "etapas": el EAN sale del proceso (procesos.etapa_ean, o 0 si no cuenta).
+// - "auto": el pedido tiene una sola fila; el registro va a esa.
+// - "escanear": dos filas o más; hace falta el EAN.
+// - "sinEan": ninguna fila; no se puede registrar.
+export async function _modoEanPedido(env, pedido) {
+  const r = await env.DB.prepare(
+    "SELECT (SELECT COUNT(*) FROM validacion_eanes WHERE numero_pedido = ?1) AS filas, " +
+      "(SELECT MIN(ean_producto) FROM validacion_eanes WHERE numero_pedido = ?1) AS unico, " +
+      "EXISTS (SELECT 1 FROM pedidos WHERE numero_pedido = ?1 AND tipo = 'etapas') AS etapas",
+  )
+    .bind(pedido)
+    .first();
+  const filas = Number(r.filas) || 0;
+  if (r.etapas) return { modo: "etapas", filas };
+  if (filas === 0) return { modo: "sinEan", filas };
+  if (filas === 1) return { modo: "auto", filas, ean: r.unico };
+  return { modo: "escanear", filas };
+}
+
+export function _msgPedidoSinEan(pedido) {
+  return (
+    "El pedido " +
+    pedido +
+    " no tiene EAN cargados en Validación (o no existe). Revisa el número o pide que carguen sus EAN."
+  );
+}
+
+// La fila de validacion_eanes a la que va un registro, con la regla de
+// _modoEanPedido. En "auto" y "escanear", un EAN que llegue en el payload se
+// valida como siempre (un navegador con caché vieja lo sigue mandando). En
+// "etapas" se ignora: manda el proceso. Devuelve { modo, validacion, proceso }
+// (proceso solo en etapas).
+export async function _resolverEanRegistro(env, pedido, opciones) {
+  const ean = String((opciones && opciones.ean) || "").trim();
+  const m = await _modoEanPedido(env, pedido);
+  if (m.modo === "etapas") {
+    const proceso = await _obtenerProcesoValidado(
+      env,
+      opciones && opciones.proceso,
+      pedido,
+    );
+    const codigo = proceso.etapaEan || "0";
+    return {
+      modo: m.modo,
+      proceso,
+      validacion: await _localizarValidacionEan(env, pedido, codigo),
+    };
+  }
+  if (m.modo === "sinEan") throw new Error(_msgPedidoSinEan(pedido));
+  let codigo = ean;
+  if (!codigo && m.modo === "auto") codigo = m.ean;
+  if (!codigo) throw new Error("Falta escanear el código EAN del producto.");
+  return {
+    modo: m.modo,
+    validacion: await _localizarValidacionEan(env, pedido, codigo),
+  };
 }
 
 // Excluye las filas con cédula vacía (huérfanas que el pull no alcanza a borrar,
