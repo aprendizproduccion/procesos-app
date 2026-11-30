@@ -215,7 +215,7 @@ export const accionesAuth = {
       .bind(cedula)
       .first();
     if (operario && operario.esGrupo === 1) {
-      return { success: false, message: "Un grupo no puede tener cuenta." };
+      return { success: false, message: "Un área no puede tener cuenta." };
     }
     if (activo === 1 && (!operario || operario.activo !== 1)) {
       return {

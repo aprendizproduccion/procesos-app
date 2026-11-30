@@ -2591,7 +2591,7 @@
             class="btn-submit btn-gv-contorno"
             onclick="abrirDatosPersonaPl('grupo')"
           >
-            + Grupo
+            + Área
           </button>
           <button
             type="button"
@@ -2608,6 +2608,14 @@
             onclick="iniciarSeleccionTurnoPl()"
           >
             Cambiar turno
+          </button>
+          <button
+            type="button"
+            id="btnPlCambiarEquipo"
+            class="btn-submit btn-gv-contorno"
+            onclick="iniciarSeleccionEquipoPl()"
+          >
+            Equipo
           </button>
         </div>
         <div class="pl-barra">
@@ -2627,7 +2635,7 @@
                 <option value="coordinador">Coordinador</option>
                 <option value="administrativo">Administrativo</option>
                 <option value="planeacion">Planeación</option>
-                <option value="grupo">Grupo</option>
+                <option value="grupo">Área</option>
                 <option value="sinRol">Sin rol</option>
               </select>
             </div>
@@ -2659,8 +2667,8 @@
           <strong id="plSeleccionConteo"></strong>
           <p class="hint" style="margin: 2px 0 8px">
             Marca a las personas o usa "Seleccionar los filtrados" (toma a todas
-            las que muestra el filtro, no solo las de esta página). Los grupos
-            no tienen turno.
+            las que muestra el filtro, no solo las de esta página). Las áreas
+            no tienen turno ni equipo.
           </p>
           <div class="pl-botones" style="margin-bottom: 8px">
             <button
@@ -2678,8 +2686,33 @@
               Quitar la selección
             </button>
           </div>
-          <label for="plSeleccionTurno">Turno nuevo</label>
-          <select id="plSeleccionTurno"></select>
+          <div id="plSeleccionCampoTurno">
+            <label for="plSeleccionTurno">Turno nuevo</label>
+            <select id="plSeleccionTurno"></select>
+          </div>
+          <div id="plSeleccionCampoEquipo" style="display: none">
+            <label for="plSeleccionEquipoAccion">Qué hacer</label>
+            <select id="plSeleccionEquipoAccion">
+              <option value="agregar">Agregar a un equipo</option>
+              <option value="quitar">Quitar de su equipo</option>
+            </select>
+            <div id="plSeleccionCampoEquipoNombre">
+              <label for="plSeleccionEquipo">Equipo</label>
+              <div class="campo-sugerencias">
+                <input
+                  id="plSeleccionEquipo"
+                  maxlength="40"
+                  autocomplete="off"
+                  placeholder="Toca para ver los equipos o escribe uno nuevo..."
+                />
+                <div
+                  id="sugPlSeleccionEquipo"
+                  class="lista-sugerencias"
+                  role="listbox"
+                ></div>
+              </div>
+            </div>
+          </div>
           <div class="pl-botones" style="margin-bottom: 0">
             <button
               type="button"
@@ -2690,9 +2723,9 @@
             </button>
             <button
               type="button"
-              id="btnPlAplicarTurno"
+              id="btnPlAplicarSeleccion"
               class="btn-submit"
-              onclick="aplicarTurnoSeleccionPl()"
+              onclick="aplicarSeleccionPl()"
             >
               Aplicar
             </button>
@@ -10015,9 +10048,12 @@
             ? "Las personas no se borran de una vez: primero se desactivan (desactivar y eliminar piden la clave maestra). "
             : "Hasta el corte, las personas, sus nombres, turnos y equipos salen de la hoja Operarios (el turno se deduce de la hora). Altas, datos, turnos y bajas se habilitan con el corte. ") +
           'En "Roles y cuentas" se asignan el rol de operario y los de coordinador y supernumerario (no se cargan de la hoja), y se manejan las cuentas, que piden la clave maestra.';
-        ["btnPlPersonaNueva", "btnPlGrupoNuevo", "btnPlCambiarTurno"].forEach(
-          (id) => (document.getElementById(id).disabled = !habilitada),
-        );
+        [
+          "btnPlPersonaNueva",
+          "btnPlGrupoNuevo",
+          "btnPlCambiarTurno",
+          "btnPlCambiarEquipo",
+        ].forEach((id) => (document.getElementById(id).disabled = !habilitada));
         document.getElementById("plUsuarioTurno").innerHTML = _opcionesPl(
           [{ valor: "", texto: "Todos los turnos" }],
           res.turnos
@@ -10160,7 +10196,7 @@
           `<div class="pl-tarjeta${marcada ? " pl-marcada" : ""}">` +
           casilla +
           `<div class="pl-cabecera"><strong>${escapeHtml(p.nombre)}</strong>` +
-          `<span class="pl-fecha">${p.esGrupo ? "Grupo" : "CC " + escapeHtml(p.cedula)}</span>` +
+          `<span class="pl-fecha">${p.esGrupo ? "Área" : "CC " + escapeHtml(p.cedula)}</span>` +
           distintivo +
           `</div>` +
           (datos.length
@@ -10271,7 +10307,7 @@
         if (!p) return;
         document.getElementById("personaPlTitulo").textContent = p.nombre;
         document.getElementById("personaPlDatos").textContent =
-          (p.esGrupo ? "Grupo" : "CC " + p.cedula) +
+          (p.esGrupo ? "Área" : "CC " + p.cedula) +
           (p.activo ? "" : " · Inactivo");
         const secciones = [];
         const habilitada = plUsuarios.edicionHabilitada === true;
@@ -10280,7 +10316,7 @@
             _seccionPersonaPl(
               "Datos",
               p.esGrupo
-                ? "Grupo: su cédula es su nombre; no tiene turno ni equipo."
+                ? "Área: su cédula es su nombre; no tiene turno ni equipo."
                 : (p.turno
                     ? "Turno " +
                       _textoTurnoPl(
@@ -10296,7 +10332,7 @@
           );
         if (p.esGrupo) {
           secciones.push(
-            _seccionPersonaPl("Operario", "Un grupo no es operario.", []),
+            _seccionPersonaPl("Operario", "Un área no es operario.", []),
           );
         } else {
           secciones.push(
@@ -10346,7 +10382,7 @@
         });
         if (p.esGrupo) {
           secciones.push(
-            _seccionPersonaPl("Cuentas", "Un grupo no tiene cuentas.", []),
+            _seccionPersonaPl("Cuentas", "Un área no tiene cuentas.", []),
           );
         } else {
           ["administrativo", "planeacion"].forEach(function (rol) {
@@ -10412,7 +10448,7 @@
             );
           }
           secciones.push(
-            _seccionPersonaPl(p.esGrupo ? "Grupo" : "Persona", estado, botones),
+            _seccionPersonaPl(p.esGrupo ? "Área" : "Persona", estado, botones),
           );
         }
         document.getElementById("personaPlCuerpo").innerHTML =
@@ -10804,7 +10840,8 @@
       // Las escrituras exigen el interruptor `operarios` y `supervisores`; aquí
       // solo se habilitan los botones cuando edicionHabilitada. Las reglas las
       // aplica el Worker.
-      let plSeleccion = null; // Set de cédulas en "Cambiar turno", o null
+      let plSeleccion = null; // Set de cédulas en "Cambiar turno" o "Equipo", o null
+      let plSeleccionModo = "turno"; // "turno" | "equipo"
       let plSeleccionEnCurso = false;
       let plDatosPersona = null; // { modo: "persona"|"grupo"|"editar", cedula }
       let plDatosEnCurso = false;
@@ -10826,15 +10863,31 @@
         );
       }
 
-      // -- Cambiar turno en bloque --
-      function iniciarSeleccionTurnoPl() {
-        if (!plUsuarios || !plUsuarios.edicionHabilitada) return;
-        plSeleccion = new Set();
+      // -- Cambiar turno o equipo en bloque --
+      // Una sola barra para los dos modos. Al pasar de un modo al otro se
+      // conserva la selección.
+      function _iniciarSeleccionPl(modo) {
+        if (!plUsuarios || !plUsuarios.edicionHabilitada || plSeleccionEnCurso)
+          return;
+        if (!plSeleccion) plSeleccion = new Set();
+        plSeleccionModo = modo;
+        if (modo === "equipo") {
+          document.getElementById("plSeleccionEquipoAccion").value = "agregar";
+          document.getElementById("plSeleccionEquipo").value = "";
+        }
         document.getElementById("plUsuariosMensaje").innerHTML = "";
         renderPlUsuarios();
         document
           .getElementById("plSeleccionBarra")
           .scrollIntoView({ block: "nearest" });
+      }
+
+      function iniciarSeleccionTurnoPl() {
+        _iniciarSeleccionPl("turno");
+      }
+
+      function iniciarSeleccionEquipoPl() {
+        _iniciarSeleccionPl("equipo");
       }
 
       function cancelarSeleccionPl() {
@@ -10862,16 +10915,33 @@
         barra.style.display = plSeleccion ? "" : "none";
         if (!plSeleccion) return;
         const n = plSeleccion.size;
+        const modoEquipo = plSeleccionModo === "equipo";
+        const quitar =
+          modoEquipo &&
+          document.getElementById("plSeleccionEquipoAccion").value === "quitar";
+        document.getElementById("plSeleccionCampoTurno").style.display =
+          modoEquipo ? "none" : "";
+        document.getElementById("plSeleccionCampoEquipo").style.display =
+          modoEquipo ? "" : "none";
+        document.getElementById("plSeleccionCampoEquipoNombre").style.display =
+          quitar ? "none" : "";
         document.getElementById("plSeleccionConteo").textContent =
-          n === 0
-            ? "Ninguna persona seleccionada"
+          (modoEquipo ? "Equipo: " : "Cambiar turno: ") +
+          (n === 0
+            ? "ninguna persona seleccionada"
             : n === 1
               ? "1 persona seleccionada"
-              : n + " personas seleccionadas";
-        document.getElementById("btnPlAplicarTurno").disabled =
-          plSeleccionEnCurso ||
-          !n ||
-          !document.getElementById("plSeleccionTurno").value;
+              : n + " personas seleccionadas");
+        const listo = modoEquipo
+          ? quitar || !!document.getElementById("plSeleccionEquipo").value.trim()
+          : !!document.getElementById("plSeleccionTurno").value;
+        document.getElementById("btnPlAplicarSeleccion").disabled =
+          plSeleccionEnCurso || !n || !listo;
+      }
+
+      function aplicarSeleccionPl() {
+        if (plSeleccionModo === "equipo") aplicarEquipoSeleccionPl();
+        else aplicarTurnoSeleccionPl();
       }
 
       function aplicarTurnoSeleccionPl() {
@@ -10962,6 +11032,122 @@
         .getElementById("plSeleccionTurno")
         .addEventListener("change", _pintarSeleccionPl);
 
+      // Agregar a un equipo (existente o nuevo) o quitar de su equipo.
+      // Equipo vacío = quitar. Una persona tiene un solo equipo: al agregarla
+      // a otro, cambia.
+      function aplicarEquipoSeleccionPl() {
+        if (!plSeleccion || plSeleccionEnCurso || !plUsuarios) return;
+        const mensaje = document.getElementById("plUsuariosMensaje");
+        const n = plSeleccion.size;
+        const quitar =
+          document.getElementById("plSeleccionEquipoAccion").value === "quitar";
+        const equipo = quitar
+          ? ""
+          : document
+              .getElementById("plSeleccionEquipo")
+              .value.trim()
+              .replace(/\s+/g, " ");
+        if (!n || (!quitar && !equipo)) return;
+        if (n > 500) {
+          mensaje.innerHTML =
+            '<div class="msg err">Se pueden cambiar máximo 500 personas a la vez.</div>';
+          return;
+        }
+        // Igual que el Worker: si coincide con un equipo que ya existe (sin
+        // tildes, mayúsculas ni espacios), se usa su escritura.
+        const existente = quitar
+          ? null
+          : plUsuarios.equipos.find(
+              (e) => normalizarPedido(e.nombre) === normalizarPedido(equipo),
+            );
+        const nombre = existente ? existente.nombre : equipo;
+        const cedulas = [...plSeleccion];
+        const quienes = n === 1 ? "1 persona" : n + " personas";
+        pedirConfirmarPl(
+          quitar ? "Quitar del equipo" : "Agregar al equipo",
+          quitar
+            ? quienes +
+                (n === 1 ? " queda" : " quedan") +
+                " sin equipo. Los registros ya guardados no cambian."
+            : quienes +
+                (n === 1 ? " pasa" : " pasan") +
+                ' al equipo "' +
+                nombre +
+                '"' +
+                (existente ? "" : " (equipo nuevo)") +
+                ". Quien tenía otro equipo lo cambia por este. Los registros ya guardados no cambian.",
+          quitar ? "Quitar" : "Agregar",
+          false,
+          function () {
+            plSeleccionEnCurso = true;
+            _pintarSeleccionPl();
+            mensaje.innerHTML = '<p class="hint">Guardando...</p>';
+            const terminar = function (html) {
+              plSeleccionEnCurso = false;
+              mensaje.innerHTML = html;
+              _pintarSeleccionPl();
+            };
+            llamarAPI("cambiarEquipoPersonas", { cedulas, equipo })
+              .then(function (res) {
+                if (res.sesionVencida) {
+                  plSeleccionEnCurso = false;
+                  return;
+                }
+                if (!res.success) {
+                  terminar(
+                    `<div class="msg err">${escapeHtml(res.message)}</div>`,
+                  );
+                  return;
+                }
+                plSeleccion = null;
+                _recargarUsuariosPl().then(function () {
+                  renderPlUsuarios();
+                  const cuantas =
+                    res.actualizadas === 1
+                      ? "1 persona."
+                      : res.actualizadas + " personas.";
+                  terminar(
+                    `<div class="msg ok">${escapeHtml(
+                      res.sinCambios
+                        ? quitar
+                          ? "Ya estaban sin equipo: no había nada que cambiar."
+                          : "Ya estaban en ese equipo: no había nada que cambiar."
+                        : quitar
+                          ? "Equipo quitado a " + cuantas
+                          : 'Equipo "' + res.equipo + '" asignado a ' + cuantas,
+                    )}</div>`,
+                  );
+                });
+              })
+              .catch(function (err) {
+                terminar(
+                  `<div class="msg err">${escapeHtml("Error de conexión: " + err.message)}</div>`,
+                );
+              });
+          },
+        );
+      }
+
+      document
+        .getElementById("plSeleccionEquipoAccion")
+        .addEventListener("change", _pintarSeleccionPl);
+      document
+        .getElementById("plSeleccionEquipo")
+        .addEventListener("input", _pintarSeleccionPl);
+      activarSugerenciasPedido(
+        "plSeleccionEquipo",
+        "sugPlSeleccionEquipo",
+        null,
+        () =>
+          plUsuarios
+            ? plUsuarios.equipos.map((e) => ({
+                valor: e.nombre,
+                clave: normalizarPedido(e.nombre),
+              }))
+            : [],
+        true,
+      );
+
       // -- Alta y datos de una persona o grupo --
       function abrirDatosPersonaPl(modo, cedula) {
         if (!plUsuarios || !plUsuarios.edicionHabilitada) return;
@@ -10973,7 +11159,7 @@
           modo === "persona"
             ? "Nueva persona"
             : modo === "grupo"
-              ? "Nuevo grupo"
+              ? "Nueva área"
               : "Datos de " + p.nombre;
         document.getElementById("datosPersonaPlCampoCedula").style.display =
           modo === "persona" ? "" : "none";
@@ -11000,7 +11186,7 @@
         document.getElementById("datosPersonaPlOperario").checked = true;
         document.getElementById("datosPersonaPlNota").textContent =
           modo === "grupo"
-            ? "La cédula de un grupo es su nombre. No tiene turno ni cuenta y nunca sale como operario. Después de crearlo, asígnale sus roles de coordinador o supernumerario."
+            ? "Un área es lo que no es una persona (Calidad, Picking, Maquinas) y sale como coordinador o supernumerario en el registro. Su cédula es su nombre; no tiene turno, equipo ni cuenta y nunca sale como operario. Después de crearla, asígnale sus roles de coordinador o supernumerario."
             : modo === "persona"
               ? "La cédula no se podrá cambiar. Con el rol de operario el turno es obligatorio: su hora de inicio es la del primer registro del día."
               : "La cédula no se cambia. Los registros ya guardados conservan el nombre que tenían." +
@@ -11052,7 +11238,7 @@
             : !!(p && p.esOperario);
         let datos;
         if (d.modo === "grupo") {
-          if (!nombre) return _error("Escribe el nombre del grupo.");
+          if (!nombre) return _error("Escribe el nombre del área.");
           datos = { accion: "crear", esGrupo: true, nombre };
         } else {
           const cedula =
@@ -11093,7 +11279,7 @@
             const texto = res.sinCambios
               ? "No había nada que cambiar."
               : d.modo === "grupo"
-                ? "Grupo creado. Asígnale sus roles de coordinador o supernumerario."
+                ? "Área creada. Asígnale sus roles de coordinador o supernumerario."
                 : d.modo === "persona"
                   ? "Persona creada."
                   : "Datos guardados.";

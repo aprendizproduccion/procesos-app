@@ -46,6 +46,7 @@ const PERMISOS_POR_ACCION = {
   guardarPersona: ["planeacion"],
   cambiarEstadoPersona: ["planeacion"],
   cambiarTurnoPersonas: ["planeacion"],
+  cambiarEquipoPersonas: ["planeacion"],
   guardarTurno: ["planeacion"],
   obtenerProcesosPlaneacion: ["planeacion"],
   guardarProceso: ["planeacion"],

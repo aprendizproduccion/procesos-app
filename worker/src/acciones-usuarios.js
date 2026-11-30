@@ -581,7 +581,7 @@ export const accionesUsuarios = {
       throw new Error("Falta indicar si tiene el rol de operario.");
     const p = await _personaExigida(env, datos);
     if (p.esGrupo === 1)
-      throw new Error("Un grupo no puede tener el rol de operario.");
+      throw new Error("Un área no puede tener el rol de operario.");
     const valor = datos.esOperario ? 1 : 0;
     if (p.esOperario === valor)
       return { success: true, cedula: p.cedula, sinCambios: true };
@@ -763,7 +763,7 @@ export const accionesUsuarios = {
     await _exigirClaveMaestra(env, ip, datos.claveMaestra);
 
     const p = await _personaExigida(env, datos);
-    if (p.esGrupo === 1) throw new Error("Un grupo no puede tener cuenta.");
+    if (p.esGrupo === 1) throw new Error("Un área no puede tener cuenta.");
     const cuenta = await env.DB.prepare(
       "SELECT activo FROM usuarios WHERE cedula = ? AND rol = ?",
     )
@@ -919,7 +919,7 @@ export const accionesUsuarios = {
       if (existe)
         throw new Error(
           (esGrupo
-            ? 'Ya existe un grupo o persona con la cédula "' + cedula + '"'
+            ? 'Ya existe un área o persona con la cédula "' + cedula + '"'
             : "La cédula " + cedula + " ya es de " + existe.nombre) +
             (existe.activo === 1 ? "." : " (inactiva): reactívala."),
         );
@@ -1191,7 +1191,7 @@ export const accionesUsuarios = {
         "Alguna de las personas ya no está en la lista. Recarga la lista.",
       );
     if (results.some((r) => r.esGrupo === 1))
-      throw new Error("Un grupo no tiene turno.");
+      throw new Error("Un área no tiene turno.");
     const cambian = results.filter((r) => r.turnoId !== turno.id).length;
     if (!cambian) return { success: true, sinCambios: true, actualizadas: 0 };
     try {
@@ -1213,6 +1213,55 @@ export const accionesUsuarios = {
       throw err;
     }
     return { success: true, actualizadas: cambian, turno: turno.nombre };
+  },
+
+  // Equipo en bloque. datos: { cedulas: [...], equipo }
+  // equipo vacío = quitar del equipo. Hasta MAX_TURNO_BLOQUE personas, nunca
+  // áreas (es_grupo). Si el nombre coincide con un equipo que ya existe (sin
+  // tildes, mayúsculas ni espacios), se guarda con su escritura.
+  async cambiarEquipoPersonas(datos, env, ctx, ip, sesion) {
+    await _exigirEdicionPersonas(env);
+    if (!Array.isArray(datos.cedulas) || !datos.cedulas.length)
+      throw new Error("Selecciona al menos una persona.");
+    const cedulas = [
+      ...new Set(datos.cedulas.map((c) => String(c || "").trim())),
+    ].filter(Boolean);
+    if (cedulas.length > MAX_TURNO_BLOQUE)
+      throw new Error(
+        "Se pueden cambiar máximo " + MAX_TURNO_BLOQUE + " personas a la vez.",
+      );
+    const equipo = await _equipoCanonico(env, datos.equipo);
+    const lista = JSON.stringify(cedulas);
+    const { results } = await env.DB.prepare(
+      "SELECT cedula, es_grupo AS esGrupo, equipo FROM operarios " +
+        "WHERE cedula IN (SELECT value FROM json_each(?))",
+    )
+      .bind(lista)
+      .all();
+    if (results.length !== cedulas.length)
+      throw new Error(
+        "Alguna de las personas ya no está en la lista. Recarga la lista.",
+      );
+    if (results.some((r) => r.esGrupo === 1))
+      throw new Error("Un área no tiene equipo.");
+    const cambian = results.filter(
+      (r) => String(r.equipo || "").trim() !== equipo,
+    ).length;
+    if (!cambian)
+      return { success: true, sinCambios: true, actualizadas: 0, equipo };
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE operarios SET equipo = ? " +
+          "WHERE cedula IN (SELECT value FROM json_each(?)) AND es_grupo = 0",
+      ).bind(equipo, lista),
+      _auditoria(env, sesion, {
+        tabla: "operarios",
+        llave: "bloque",
+        accion: "editar",
+        despues: { equipo, cedulas },
+      }),
+    ]);
+    return { success: true, actualizadas: cambian, equipo };
   },
 
   // Catálogo de turnos. datos: { accion: "crear"|"editar"|"eliminar", id,
