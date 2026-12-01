@@ -1475,7 +1475,7 @@ export const accionesPlaneacion = {
 
     try {
       await _exigirCatalogoEnApp(env, "pedidos");
-            await _exigirCatalogoEnApp(env, "procesos");
+      await _exigirCatalogoEnApp(env, "procesos");
 
       const {
         interna,
