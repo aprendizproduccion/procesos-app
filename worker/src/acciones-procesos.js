@@ -24,12 +24,27 @@
 // P3 (01-12): cargarProcesos agrega al catálogo varios procesos pegados desde
 // Excel (nombre, estándar y link). Solo crea: lo que ya está igual se omite y
 // lo que está distinto se cambia con Editar.
+//
+// R (01-12): recalcular el estándar de los registros ya enviados. Un registro
+// copia el estándar del proceso al enviarse; si después se corrige el
+// estándar (en la hoja hasta el corte, en el catálogo después), el registro
+// se queda con el viejo. obtenerEstandaresDesfasados lista las combinaciones
+// pedido + proceso con registros de otro estándar, y
+// recalcularEstandarRegistros las iguala al estándar actual del pedido, con
+// confirmación. Después del corte, editar el estándar en el catálogo devuelve
+// las combinaciones que quedaron desfasadas para preguntar ahí mismo.
 
 import {
   _normalizarPedido,
   _exigirCatalogoEnApp,
   _ahoraISO,
+  _pedidoEstaCompleto,
+  _actualizarSeguimientoPedido,
 } from "./d1-negocio.js";
+import {
+  _pushFilaRegistroYMarcar,
+  _pushSeguimientoYMarcar,
+} from "./push-sheets.js";
 import { PROCESOS_GENERALES } from "./acciones-planeacion.js";
 
 const MAX_ESTANDAR = 100000;
@@ -577,6 +592,295 @@ async function _planAlineacion(env) {
   };
 }
 
+// ---- R: registros con un estándar distinto del actual de su pedido ----
+
+const MAX_COMBINACIONES_RECALCULO = 200;
+// Hasta este número de filas la hoja Registros se actualiza al momento; más,
+// las escribe la reconciliación (50 cada 10 min).
+const MAX_PUSH_INMEDIATO = 10;
+
+// Eficiencia de un grupo de registros activos: unidades de los que tienen
+// estándar ÷ (tiempo × estándar), como _datosSeguimientoPedido. null si no
+// hay tiempo esperado.
+function _eficienciaGrupo(unidades, esperado) {
+  return esperado > 0 ? Math.round((unidades / esperado) * 100) : null;
+}
+
+// Combinaciones pedido + proceso cuyo pedido tiene hoy otro estándar que el
+// de algunos de sus registros (anulados incluidos: al reactivarse deben
+// quedar bien). El proceso del registro se busca como en
+// _obtenerProcesoValidado: mismo pedido y lower() del nombre. Con `pedidos`
+// (lista) solo mira esos pedidos (usa el índice de numero_pedido); sin ella,
+// todos los registros.
+async function _combinacionesDesfasadas(env, pedidos) {
+  const filtro = pedidos
+    ? "WHERE numero_pedido IN (SELECT value FROM json_each(?)) "
+    : "";
+  const sentencia = env.DB.prepare(
+    "SELECT g.pedido, p.nombre_proceso AS proceso, p.unidades_hora_estandar AS actual, " +
+      "g.std, g.n, g.anulados, g.desde, g.hasta, g.u, g.t FROM " +
+      "(SELECT numero_pedido AS pedido, lower(proceso) AS lp, unidades_hora_estandar AS std, " +
+      "COUNT(*) AS n, SUM(anulado) AS anulados, MIN(fecha) AS desde, MAX(fecha) AS hasta, " +
+      "SUM(CASE WHEN anulado = 0 THEN unidades_procesadas_operario ELSE 0 END) AS u, " +
+      "SUM(CASE WHEN anulado = 0 THEN COALESCE(tiempo_total, 0) ELSE 0 END) AS t " +
+      "FROM registros " +
+      filtro +
+      "GROUP BY numero_pedido, lower(proceso), unidades_hora_estandar) g " +
+      "JOIN procesos p ON p.numero_pedido = g.pedido AND lower(p.nombre_proceso) = g.lp " +
+      "WHERE p.unidades_hora_estandar <> g.std",
+  );
+  const { results } = await (
+    pedidos ? sentencia.bind(JSON.stringify(pedidos)) : sentencia
+  ).all();
+
+  const mapa = new Map();
+  results.forEach((r) => {
+    const pedido = String(r.pedido);
+    const proceso = String(r.proceso);
+    const llave = pedido + "\u0000" + _minusculasSql(proceso);
+    if (!mapa.has(llave))
+      mapa.set(llave, {
+        pedido,
+        proceso,
+        estandar: _redondear2(Number(r.actual) || 0),
+        exacto: Number(r.actual) || 0,
+        registros: 0,
+        anulados: 0,
+        desde: "",
+        hasta: "",
+        viejos: [],
+        unidadesAntes: 0,
+        esperadoAntes: 0,
+        unidades: 0,
+        tiempo: 0,
+      });
+    const c = mapa.get(llave);
+    const std = Number(r.std) || 0;
+    const n = Number(r.n) || 0;
+    const u = Number(r.u) || 0;
+    const t = Number(r.t) || 0;
+    c.registros += n;
+    c.anulados += Number(r.anulados) || 0;
+    const desde = String(r.desde || "");
+    const hasta = String(r.hasta || "");
+    if (desde && (!c.desde || desde < c.desde)) c.desde = desde;
+    if (hasta > c.hasta) c.hasta = hasta;
+    c.viejos.push({ estandar: _redondear2(std), registros: n });
+    if (std > 0) {
+      c.unidadesAntes += u;
+      c.esperadoAntes += t * std;
+    }
+    c.unidades += u;
+    c.tiempo += t;
+  });
+
+  const combinaciones = [...mapa.values()].map((c) => {
+    const salida = {
+      pedido: c.pedido,
+      proceso: c.proceso,
+      estandar: c.estandar,
+      registros: c.registros,
+      anulados: c.anulados,
+      desde: c.desde,
+      hasta: c.hasta,
+      estandaresViejos: c.viejos.sort(
+        (a, b) => b.registros - a.registros || a.estandar - b.estandar,
+      ),
+      eficienciaAntes: _eficienciaGrupo(c.unidadesAntes, c.esperadoAntes),
+      eficienciaDespues: _eficienciaGrupo(c.unidades, c.tiempo * c.exacto),
+    };
+    // El estándar tal como está en `procesos` (sin redondear): con él se
+    // compara la guarda y se escribe. No sale en la respuesta.
+    Object.defineProperty(salida, "exacto", { value: c.exacto });
+    return salida;
+  });
+
+  // Pedidos cerrados: su eficiencia de Seguimiento paquetes también cambia.
+  const conFila = new Set();
+  const lista = [...new Set(combinaciones.map((c) => c.pedido))];
+  if (lista.length) {
+    const { results: seg } = await env.DB.prepare(
+      "SELECT numero_pedido FROM seguimiento_paquetes WHERE vigente = 1 " +
+        "AND numero_pedido IN (SELECT value FROM json_each(?))",
+    )
+      .bind(JSON.stringify(lista))
+      .all();
+    seg.forEach((s) => conFila.add(String(s.numero_pedido)));
+  }
+  combinaciones.forEach((c) => (c.pedidoCerrado = conFila.has(c.pedido)));
+  combinaciones.sort(
+    (a, b) =>
+      b.hasta.localeCompare(a.hasta) ||
+      a.pedido.localeCompare(b.pedido, "es") ||
+      a.proceso.localeCompare(b.proceso, "es"),
+  );
+  return combinaciones;
+}
+
+// Valida la lista que manda el frontend: [{ pedido, proceso, estandar }],
+// con el estándar actual que vio Planeación.
+function _combinacionesPedidas(datos) {
+  const lista = Array.isArray(datos.combinaciones) ? datos.combinaciones : [];
+  if (!lista.length) throw new Error("Elige qué registros se recalculan.");
+  if (lista.length > MAX_COMBINACIONES_RECALCULO)
+    throw new Error(
+      "Se recalculan máximo " +
+        MAX_COMBINACIONES_RECALCULO +
+        " combinaciones de pedido y proceso a la vez.",
+    );
+  const vistas = new Set();
+  return lista.map((c) => {
+    const pedido = String((c && c.pedido) || "").trim();
+    const proceso = String((c && c.proceso) || "").trim();
+    const estandar = Number(c && c.estandar);
+    if (!pedido || !proceso || !Number.isFinite(estandar) || estandar < 0)
+      throw new Error("Falta el pedido, el proceso o el estándar.");
+    const llave = pedido + "\u0000" + _minusculasSql(proceso);
+    if (vistas.has(llave))
+      throw new Error(
+        'El proceso "' + proceso + '" del pedido ' + pedido + " está repetido.",
+      );
+    vistas.add(llave);
+    return { pedido, proceso, estandar: _redondear2(estandar), llave };
+  });
+}
+
+// Recalcula las combinaciones pedidas (todas con su estándar actual ya
+// verificado). Un batch: auditoría con guarda (si el estándar de alguna
+// cambió entre la lectura y el batch, no se escribe nada) y un UPDATE por
+// combinación. La eficiencia se calcula en SQL con el orden de operaciones de
+// _calcularMetricasProduccion, sobre el tiempo y las unidades que tenga la
+// fila en ese momento: así un registro editado mientras tanto no se pisa con
+// valores viejos. Devuelve cuántos registros cambiaron.
+async function _aplicarRecalculo(env, sesion, plan) {
+  const guarda = JSON.stringify(
+    plan.map((c) => ({
+      pedido: c.pedido,
+      proceso: c.proceso,
+      estandar: c.exacto,
+    })),
+  );
+  const condicion =
+    "EXISTS(SELECT 1 FROM json_each(?) c WHERE NOT EXISTS(SELECT 1 FROM procesos p " +
+    "WHERE p.numero_pedido = json_extract(c.value, '$.pedido') " +
+    "AND lower(p.nombre_proceso) = lower(json_extract(c.value, '$.proceso')) " +
+    "AND p.unidades_hora_estandar = json_extract(c.value, '$.estandar')))";
+  const auditoria = plan.map((c) => ({
+    llave: c.pedido,
+    antes: {
+      proceso: c.proceso,
+      estandares: c.estandaresViejos,
+      eficiencia: c.eficienciaAntes,
+    },
+    despues: {
+      proceso: c.proceso,
+      estandar: c.estandar,
+      registros: c.registros,
+      eficiencia: c.eficienciaDespues,
+    },
+  }));
+  const lote = [
+    env.DB.prepare(
+      "INSERT INTO auditoria_catalogos (tabla, llave, accion, antes, despues, cedula, nombre, hecho_en) " +
+        "SELECT 'registros', json_extract(j.value, '$.llave'), 'recalcular_estandar', " +
+        "json_extract(j.value, '$.antes'), json_extract(j.value, '$.despues'), ?, ?, " +
+        "CASE WHEN " +
+        condicion +
+        " THEN NULL ELSE ? END FROM json_each(?) j",
+    ).bind(
+      sesion.cedula,
+      sesion.nombre || "",
+      guarda,
+      _ahoraISO(),
+      JSON.stringify(auditoria),
+    ),
+    ...plan.map((c) =>
+      env.DB.prepare(
+        "UPDATE registros SET unidades_hora_estandar = ?1, " +
+          "eficiencia = CASE WHEN ?1 * tiempo_total > 0 " +
+          "THEN ROUND((unidades_procesadas_operario / (?1 * tiempo_total)) * 100) ELSE NULL END, " +
+          "anulado_sincronizado_sheets = 0 " +
+          "WHERE numero_pedido = ?2 AND lower(proceso) = lower(?3) AND unidades_hora_estandar <> ?1",
+      ).bind(c.exacto, c.pedido, c.proceso),
+    ),
+  ];
+  let res;
+  try {
+    res = await env.DB.batch(lote);
+  } catch (err) {
+    const g = await env.DB.prepare(
+      "SELECT CASE WHEN " + condicion + " THEN 1 ELSE 0 END AS si",
+    )
+      .bind(guarda)
+      .first();
+    if (g && g.si === 1)
+      throw new Error(
+        "El estándar de un proceso cambió mientras recalculabas. Recarga la lista y vuelve a revisar.",
+      );
+    throw err;
+  }
+  return res
+    .slice(1)
+    .reduce(
+      (s, r) =>
+        s +
+        (r && r.meta && Number.isFinite(r.meta.changes) ? r.meta.changes : 0),
+      0,
+    );
+}
+
+// Después de recalcular: la eficiencia de los pedidos cerrados en
+// "Seguimiento paquetes" y, si son pocos, las filas de la hoja Registros al
+// momento (el resto lo recoge la reconciliación, porque quedaron con
+// anulado_sincronizado_sheets = 0). Nunca lanza: lo de D1 ya quedó.
+async function _trasRecalculo(env, ctx, plan, cambiados) {
+  const seguimiento = [];
+  for (const pedido of new Set(plan.map((c) => c.pedido))) {
+    try {
+      if (await _pedidoEstaCompleto(env, pedido)) {
+        await _actualizarSeguimientoPedido(env, pedido, true);
+        ctx.waitUntil(_pushSeguimientoYMarcar(env, pedido));
+        seguimiento.push(pedido);
+      }
+    } catch (err) {
+      console.error(
+        "Recalcular estándar: no se refrescó Seguimiento de " +
+          pedido +
+          " — " +
+          err.message,
+      );
+    }
+  }
+  let hojaAlMomento = false;
+  if (cambiados > 0 && cambiados <= MAX_PUSH_INMEDIATO) {
+    try {
+      const { results } = await env.DB.prepare(
+        "SELECT r.id FROM registros r JOIN json_each(?) c " +
+          "ON r.numero_pedido = json_extract(c.value, '$.pedido') " +
+          "AND lower(r.proceso) = lower(json_extract(c.value, '$.proceso')) " +
+          "WHERE r.anulado_sincronizado_sheets = 0 ORDER BY r.id LIMIT ?",
+      )
+        .bind(
+          JSON.stringify(
+            plan.map((c) => ({ pedido: c.pedido, proceso: c.proceso })),
+          ),
+          MAX_PUSH_INMEDIATO,
+        )
+        .all();
+      // Uno tras otro: Apps Script toma un lock por fila.
+      ctx.waitUntil(
+        (async () => {
+          for (const r of results) await _pushFilaRegistroYMarcar(env, r.id);
+        })(),
+      );
+      hojaAlMomento = true;
+    } catch (err) {
+      console.error("Recalcular estándar: push a la hoja — " + err.message);
+    }
+  }
+  return { seguimiento, hojaAlMomento };
+}
+
 export const accionesProcesos = {
   // Todo lo que muestra el módulo, en solo lectura.
   async obtenerProcesosPlaneacion(datos, env) {
@@ -833,10 +1137,45 @@ export const accionesProcesos = {
         }
         throw _errorUnico(err);
       }
+      // R (01-12): si cambió el estándar, los registros de esos pedidos que
+      // quedaron con el viejo, para preguntar ahí mismo si se recalculan. Lo
+      // del catálogo ya se guardó: si esto falla, quedan en la lista.
+      let recalcular = null;
+      if (aPedidos && g && cambios.includes("estandar")) {
+        try {
+          const claves = new Set([actual.clave, p.clave]);
+          const lista = (
+            await _combinacionesDesfasadas(env, [...g.pedidos])
+          ).filter(
+            (c) =>
+              c.exacto === p.estandar &&
+              claves.has(_normalizarPedido(c.proceso)),
+          );
+          if (lista.length) {
+            const enviar = lista.slice(0, MAX_COMBINACIONES_RECALCULO);
+            recalcular = {
+              estandar: p.estandar,
+              registros: enviar.reduce((s, c) => s + c.registros, 0),
+              pedidos: new Set(enviar.map((c) => c.pedido)).size,
+              combinaciones: enviar.map((c) => ({
+                pedido: c.pedido,
+                proceso: c.proceso,
+                estandar: c.estandar,
+              })),
+              restantes: lista.length - enviar.length,
+            };
+          }
+        } catch (err) {
+          console.error(
+            "Editar proceso: no se revisaron los registros — " + err.message,
+          );
+        }
+      }
       return {
         success: true,
         nombre: p.nombre,
         pedidosActualizados: aPedidos && g ? g.pedidos.size : 0,
+        recalcular,
       };
     }
 
@@ -1211,6 +1550,99 @@ export const accionesProcesos = {
       success: true,
       agregados: lista.length,
       omitidos: resumen.iguales,
+    };
+  },
+  // R (01-12): combinaciones pedido + proceso con registros de otro estándar
+  // que el actual del pedido. Solo lectura; recorre los registros una vez.
+  async obtenerEstandaresDesfasados(datos, env) {
+    const combinaciones = await _combinacionesDesfasadas(env, null);
+    return {
+      success: true,
+      combinaciones,
+      registros: combinaciones.reduce((s, c) => s + c.registros, 0),
+    };
+  },
+
+  // R (01-12): iguala los registros de las combinaciones al estándar actual
+  // de su pedido y recalcula su eficiencia. Sin interruptor: funciona antes
+  // del corte (el estándar llega de la hoja) y después (del catálogo).
+  // datos: { combinaciones: [{ pedido, proceso, estandar }], soloSimular }
+  // - estandar es el actual que vio Planeación: si cambió, error y no se
+  //   escribe nada.
+  // - soloSimular devuelve cuántos registros cambian y la eficiencia de antes
+  //   y de después, sin escribir.
+  // - Una combinación sin registros desfasados se omite; si ninguna tiene,
+  //   sinCambios (un reintento tras un error de red cae aquí).
+  async recalcularEstandarRegistros(datos, env, ctx, ip, sesion) {
+    const pedidas = _combinacionesPedidas(datos);
+    const pedidos = [...new Set(pedidas.map((c) => c.pedido))];
+    const { results: filas } = await env.DB.prepare(
+      "SELECT numero_pedido, nombre_proceso, unidades_hora_estandar FROM procesos " +
+        "WHERE numero_pedido IN (SELECT value FROM json_each(?))",
+    )
+      .bind(JSON.stringify(pedidos))
+      .all();
+    const actuales = new Map(
+      filas.map((f) => [
+        String(f.numero_pedido) + "\u0000" + _minusculasSql(f.nombre_proceso),
+        f,
+      ]),
+    );
+    pedidas.forEach((c) => {
+      const f = actuales.get(c.llave);
+      if (!f)
+        throw new Error(
+          'El proceso "' +
+            c.proceso +
+            '" ya no está en el pedido ' +
+            c.pedido +
+            ". Recarga la lista.",
+        );
+      const actual = _redondear2(Number(f.unidades_hora_estandar) || 0);
+      if (actual !== c.estandar)
+        throw new Error(
+          'El estándar de "' +
+            c.proceso +
+            '" en el pedido ' +
+            c.pedido +
+            " cambió: ahora es " +
+            actual +
+            ". Recarga la lista y vuelve a revisar.",
+        );
+    });
+
+    const desfasadas = new Map(
+      (await _combinacionesDesfasadas(env, pedidos)).map((c) => [
+        c.pedido + "\u0000" + _minusculasSql(c.proceso),
+        c,
+      ]),
+    );
+    const plan = pedidas.map((c) => desfasadas.get(c.llave)).filter(Boolean);
+    if (!plan.length)
+      return {
+        success: true,
+        sinCambios: true,
+        combinaciones: [],
+        registros: 0,
+      };
+    const registros = plan.reduce((s, c) => s + c.registros, 0);
+    const resumen = {
+      combinaciones: plan,
+      registros,
+      pedidos: new Set(plan.map((c) => c.pedido)).size,
+    };
+    if (datos.soloSimular === true)
+      return { success: true, soloSimular: true, ...resumen };
+
+    const cambiados = await _aplicarRecalculo(env, sesion, plan);
+    const tras = await _trasRecalculo(env, ctx, plan, cambiados);
+    return {
+      success: true,
+      ...resumen,
+      registros: cambiados,
+      previstos: registros,
+      seguimiento: tras.seguimiento,
+      hojaAlMomento: tras.hojaAlMomento,
     };
   },
 };

@@ -53,6 +53,8 @@ const PERMISOS_POR_ACCION = {
   guardarProceso: ["planeacion"],
   alinearProcesosPedidos: ["planeacion"],
   cargarProcesos: ["planeacion"],
+  obtenerEstandaresDesfasados: ["planeacion"],
+  recalcularEstandarRegistros: ["planeacion"],
 };
 
 const manejador = {

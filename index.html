@@ -2813,6 +2813,16 @@
               En uso, fuera del catálogo
               <span class="pl-conteo" id="plConteoFuera"></span>
             </button>
+            <button
+              type="button"
+              class="chip-estado"
+              data-vista-proc="desfasados"
+              aria-pressed="false"
+              onclick="cambiarVistaPlProcesos('desfasados')"
+            >
+              Registros con estándar viejo
+              <span class="pl-conteo" id="plConteoDesfasados"></span>
+            </button>
           </div>
           <button
             type="button"
@@ -12226,7 +12236,10 @@
       // Worker; aquí solo se filtra y se ofrecen los botones que aplican.
       const PL_PROCESOS_POR_PAGINA = 50;
       let plProcesos = null; // última respuesta de obtenerProcesosPlaneacion
-      let plVistaProcesos = "catalogo"; // "catalogo" | "fuera"
+      let plVistaProcesos = "catalogo"; // "catalogo" | "fuera" | "desfasados"
+      // R (01-12): última respuesta de obtenerEstandaresDesfasados, o
+      // { error } si falló. Se carga aparte, sin frenar el catálogo.
+      let plDesfasados = null;
       let plProcesosMostrados = PL_PROCESOS_POR_PAGINA;
       let plProcesosEnCurso = false; // acciones de las tarjetas y en bloque
       let plProcesoAbierto = null; // id del proceso en el modal, o "nuevo"
@@ -12247,6 +12260,7 @@
           "plProcesosLista",
           "plConteoCatalogo",
           "plConteoFuera",
+          "plConteoDesfasados",
         ].forEach((id) => (document.getElementById(id).innerHTML = ""));
         ["btnPlProcesosMas", "btnPlProcesosBloque"].forEach(
           (id) => (document.getElementById(id).style.display = "none"),
@@ -12254,6 +12268,8 @@
         document.getElementById("plProcesosAlerta").innerHTML =
           '<p class="hint">Cargando procesos...</p>';
         const consulta = ++plConsulta;
+        plDesfasados = null;
+        _cargarDesfasadosPl();
         llamarAPI("obtenerProcesosPlaneacion", {})
           .then(function (res) {
             if (consulta !== plConsulta || res.sesionVencida) return;
@@ -12279,9 +12295,10 @@
         document.getElementById("plProcesosNota").textContent =
           "Cada proceso tiene un nombre específico, un estándar y un link (si hay), y se asigna a los pedidos que lo necesiten. " +
           (res.edicionHabilitada
-            ? "Cambiar el estándar, el link o el nombre de un proceso lo cambia en todos los pedidos que lo tienen; los registros ya guardados conservan su estándar. "
+            ? "Cambiar el estándar, el link o el nombre de un proceso lo cambia en todos los pedidos que lo tienen; si cambias el estándar, te pregunta si recalculas los registros ya enviados. "
             : "Hasta el corte, los procesos de cada pedido siguen saliendo de la hoja Procesos: lo que cambies aquí llega a los pedidos en el corte. ") +
-          'Los que ya se usan en los pedidos y faltan en el catálogo están en "En uso, fuera del catálogo".';
+          'Los que ya se usan en los pedidos y faltan en el catálogo están en "En uso, fuera del catálogo". ' +
+          '"Registros con estándar viejo" muestra los registros enviados con un estándar distinto del que tiene hoy su pedido.';
         document.getElementById("plConteoCatalogo").textContent =
           "(" + res.procesos.length + ")";
         document.getElementById("plConteoFuera").textContent =
@@ -12439,18 +12456,26 @@
       function renderPlProcesos() {
         if (!plProcesos) return;
         const fuera = plVistaProcesos === "fuera";
+        const desfasados = plVistaProcesos === "desfasados";
         document.getElementById("plProcesoEstadoWrap").style.visibility = fuera
           ? "hidden"
           : "";
+        // R: la vista de registros no usa Estado ni Mostrar.
+        const filtros = document.getElementById("plProcesoEstadoWrap");
+        filtros.parentElement.style.display = desfasados ? "none" : "";
+        document.getElementById("plProcesoBuscar").placeholder = desfasados
+          ? "Buscar pedido o proceso..."
+          : "Buscar proceso...";
         const nuevo = document.getElementById("btnPlProcesoNuevo");
-        nuevo.style.display = fuera ? "none" : "";
+        nuevo.style.display = fuera || desfasados ? "none" : "";
         nuevo.disabled = plProcesosEnCurso;
         const cargar = document.getElementById("btnPlCargarProcesos");
-        cargar.style.display = fuera ? "none" : "";
+        cargar.style.display = fuera || desfasados ? "none" : "";
         cargar.disabled = plProcesosEnCurso;
         const alinear = document.getElementById("btnPlProcesosAlinear");
-        alinear.style.display = fuera ? "none" : "";
+        alinear.style.display = fuera || desfasados ? "none" : "";
         alinear.disabled = plProcesosEnCurso;
+        if (desfasados) return _renderDesfasadosPl();
         const lista = _plProcesosFiltrados();
         const visibles = lista.slice(0, plProcesosMostrados);
         document.getElementById("plProcesosLista").innerHTML = visibles
@@ -12534,8 +12559,262 @@
             plProcesosMostrados = mostrados;
             renderPlProcesos();
             window.scrollTo(0, y);
+            _cargarDesfasadosPl();
           })
           .catch(function () {});
+      }
+
+      // ---- Registros con estándar viejo (R, 01-12) ----
+      // Un registro copia el estándar del proceso al enviarse. Si después se
+      // corrige el estándar del pedido (en la hoja hasta el corte, en el
+      // catálogo después), aquí sale la combinación pedido + proceso y se
+      // recalcula con confirmación. Las cifras las calcula el Worker.
+      function _cargarDesfasadosPl() {
+        const consulta = plConsulta;
+        return llamarAPI("obtenerEstandaresDesfasados", {})
+          .then(function (res) {
+            if (consulta !== plConsulta || res.sesionVencida) return;
+            plDesfasados = res.success ? res : { error: res.message };
+            _conteoDesfasadosPl();
+            if (plVistaProcesos === "desfasados") renderPlProcesos();
+          })
+          .catch(function (err) {
+            if (consulta !== plConsulta) return;
+            plDesfasados = { error: "Error de conexión: " + err.message };
+            if (plVistaProcesos === "desfasados") renderPlProcesos();
+          });
+      }
+
+      function _conteoDesfasadosPl() {
+        document.getElementById("plConteoDesfasados").textContent =
+          plDesfasados && plDesfasados.combinaciones
+            ? "(" + plDesfasados.combinaciones.length + ")"
+            : "";
+      }
+
+      function _plDesfasadosFiltrados() {
+        if (!plDesfasados || !plDesfasados.combinaciones) return [];
+        const clave = normalizarPedido(
+          document.getElementById("plProcesoBuscar").value,
+        );
+        return plDesfasados.combinaciones.filter(
+          (c) =>
+            !clave ||
+            normalizarPedido(c.pedido).includes(clave) ||
+            normalizarPedido(c.proceso).includes(clave),
+        );
+      }
+
+      function _textoEficienciaPl(antes, despues) {
+        const t = (v) => (v === null ? "sin eficiencia" : v + " %");
+        return t(antes) + " → " + t(despues);
+      }
+
+      function _textoRegistrosPl(c) {
+        return (
+          c.registros +
+          (c.registros === 1 ? " registro" : " registros") +
+          (c.anulados
+            ? " (" +
+              c.anulados +
+              (c.anulados === 1 ? " anulado)" : " anulados)")
+            : "")
+        );
+      }
+
+      function _textoViejosPl(c) {
+        return c.estandaresViejos
+          .map(
+            (v) =>
+              _numPl(v.estandar) +
+              (c.estandaresViejos.length > 1 ? " (" + v.registros + ")" : ""),
+          )
+          .join(", ");
+      }
+
+      function _tarjetaDesfasadoPl(c, i) {
+        const bloqueado = plProcesosEnCurso ? " disabled" : "";
+        const fechas =
+          c.desde === c.hasta
+            ? "el " + _textoFechaChip(c.desde)
+            : "del " +
+              _textoFechaChip(c.desde) +
+              " al " +
+              _textoFechaChip(c.hasta);
+        const linea = (texto) =>
+          `<div class="hint" style="margin: 2px 0 0">${escapeHtml(texto)}</div>`;
+        return (
+          `<div class="pl-tarjeta">` +
+          `<div class="pl-cabecera"><strong>Pedido ${escapeHtml(c.pedido)}</strong>` +
+          (c.pedidoCerrado
+            ? '<span class="pl-distintivo">Cerrado</span>'
+            : "") +
+          `</div>` +
+          linea(c.proceso) +
+          linea(_textoRegistrosPl(c) + " " + fechas) +
+          linea(
+            "Estándar en los registros: " +
+              _textoViejosPl(c) +
+              " · hoy en el pedido: " +
+              _numPl(c.estandar) +
+              " u/h",
+          ) +
+          linea(
+            "Eficiencia de estos registros: " +
+              _textoEficienciaPl(c.eficienciaAntes, c.eficienciaDespues),
+          ) +
+          (c.pedidoCerrado
+            ? '<div class="msg info">El pedido está cerrado: al recalcular también cambia su eficiencia en Seguimiento paquetes.</div>'
+            : "") +
+          `<div class="pl-acciones"><button type="button" class="btn-gv-mini btn-gv-contorno" data-proc-recalcular="${i}"${bloqueado}>Recalcular</button></div>` +
+          `</div>`
+        );
+      }
+
+      function _renderDesfasadosPl() {
+        document.getElementById("btnPlProcesosBloque").style.display = "none";
+        const alerta = document.getElementById("plProcesosAlerta");
+        const contenedor = document.getElementById("plProcesosLista");
+        const mas = document.getElementById("btnPlProcesosMas");
+        if (!plDesfasados || plDesfasados.error) {
+          contenedor.innerHTML = "";
+          mas.style.display = "none";
+          alerta.innerHTML = !plDesfasados
+            ? '<p class="hint">Buscando registros con estándar viejo...</p>'
+            : `<div class="msg err">${escapeHtml(plDesfasados.error)}</div>`;
+          return;
+        }
+        const lista = _plDesfasadosFiltrados();
+        const visibles = lista.slice(0, plProcesosMostrados);
+        contenedor.innerHTML = visibles
+          .map((c) =>
+            _tarjetaDesfasadoPl(c, plDesfasados.combinaciones.indexOf(c)),
+          )
+          .join("");
+        alerta.innerHTML = lista.length
+          ? '<p class="hint">Mostrando ' +
+            visibles.length +
+            " de " +
+            lista.length +
+            (lista.length === 1 ? " combinación" : " combinaciones") +
+            " de pedido y proceso. Recalcular iguala los registros al estándar de hoy del pedido y recalcula su eficiencia. Revisa cada una: si el cambio de estándar fue a propósito, déjala como está.</p>"
+          : plDesfasados.combinaciones.length
+            ? '<p class="hint">No hay registros con ese filtro.</p>'
+            : '<p class="hint">Todos los registros tienen el estándar de hoy de su pedido.</p>';
+        mas.style.display = lista.length > visibles.length ? "" : "none";
+      }
+
+      function _recalcularDesfasadoPl(i) {
+        if (!plDesfasados || !plDesfasados.combinaciones || plProcesosEnCurso)
+          return;
+        const c = plDesfasados.combinaciones[i];
+        if (!c) return;
+        const combinaciones = [
+          { pedido: c.pedido, proceso: c.proceso, estandar: c.estandar },
+        ];
+        plProcesosEnCurso = true;
+        renderPlProcesos();
+        document.getElementById("plProcesosMensaje").innerHTML =
+          '<p class="hint">Revisando...</p>';
+        const terminar = function (clase, texto) {
+          plProcesosEnCurso = false;
+          renderPlProcesos();
+          if (texto) _mensajeProcesosPl(clase, texto);
+          else document.getElementById("plProcesosMensaje").innerHTML = "";
+        };
+        llamarAPI("recalcularEstandarRegistros", {
+          combinaciones,
+          soloSimular: true,
+        })
+          .then(function (res) {
+            if (res.sesionVencida) {
+              plProcesosEnCurso = false;
+              return;
+            }
+            if (!res.success) {
+              terminar("err", res.message);
+              _cargarDesfasadosPl();
+              return;
+            }
+            if (res.sinCambios) {
+              terminar("ok", "Esos registros ya tienen el estándar de hoy.");
+              _cargarDesfasadosPl();
+              return;
+            }
+            const s = res.combinaciones[0];
+            terminar();
+            pedirConfirmarPl(
+              "Recalcular registros",
+              "Pedido " +
+                s.pedido +
+                " · " +
+                s.proceso +
+                "\n\n" +
+                _textoRegistrosPl(s) +
+                ": de " +
+                _textoViejosPl(s) +
+                " a " +
+                _numPl(s.estandar) +
+                " u/h.\nEficiencia de estos registros: " +
+                _textoEficienciaPl(s.eficienciaAntes, s.eficienciaDespues) +
+                "." +
+                (s.pedidoCerrado
+                  ? "\nEl pedido está cerrado: también cambia su eficiencia en Seguimiento paquetes."
+                  : "") +
+                "\n\nHazlo solo si el estándar con que se enviaron estaba mal.",
+              "Recalcular",
+              false,
+              () =>
+                _enviarRecalculoPl(combinaciones, "Pedido " + s.pedido + ": "),
+            );
+          })
+          .catch(function (err) {
+            terminar("err", "Error de conexión: " + err.message);
+          });
+      }
+
+      // Aplica el recálculo de las combinaciones (ya confirmado) y recarga la
+      // lista. Lo usan la vista y el aviso después de editar el catálogo.
+      function _enviarRecalculoPl(combinaciones, prefijo) {
+        plProcesosEnCurso = true;
+        renderPlProcesos();
+        document.getElementById("plProcesosMensaje").innerHTML =
+          '<p class="hint">Recalculando...</p>';
+        const terminar = function (clase, texto) {
+          plProcesosEnCurso = false;
+          renderPlProcesos();
+          _mensajeProcesosPl(clase, texto);
+        };
+        llamarAPI("recalcularEstandarRegistros", { combinaciones })
+          .then(function (res) {
+            if (res.sesionVencida) {
+              plProcesosEnCurso = false;
+              return;
+            }
+            if (!res.success) {
+              terminar("err", res.message);
+              _cargarDesfasadosPl();
+              return;
+            }
+            const texto = res.sinCambios
+              ? "No había registros por recalcular."
+              : prefijo +
+                (res.registros === 1
+                  ? "se recalculó 1 registro"
+                  : "se recalcularon " + res.registros + " registros") +
+                (res.pedidos > 1 ? " de " + res.pedidos + " pedidos" : "") +
+                " con el estándar de hoy." +
+                (res.seguimiento && res.seguimiento.length
+                  ? " También se actualizó la eficiencia en Seguimiento paquetes."
+                  : "") +
+                (res.registros && !res.hojaAlMomento
+                  ? " La hoja Registros se pone al día en los próximos minutos (50 filas cada 10 min)."
+                  : "");
+            _cargarDesfasadosPl().then(() => terminar("ok", texto));
+          })
+          .catch(function (err) {
+            terminar("err", "Error de conexión: " + err.message);
+          });
       }
 
       function _mensajeProcesosPl(clase, texto) {
@@ -12866,6 +13145,11 @@
       document
         .getElementById("plProcesosLista")
         .addEventListener("click", function (e) {
+          const recalcular = e.target.closest("[data-proc-recalcular]");
+          if (recalcular && !recalcular.disabled)
+            return _recalcularDesfasadoPl(
+              Number(recalcular.dataset.procRecalcular),
+            );
           const agregar = e.target.closest("[data-proc-agregar]");
           if (agregar && !agregar.disabled)
             return _accionTarjetaProcesoPl(
@@ -13078,7 +13362,7 @@
               ? "Lo que cambies en el nombre, el estándar o el link llega a " +
                 p.pedidos +
                 (p.pedidos === 1 ? " pedido" : " pedidos") +
-                ". Los registros ya guardados conservan su estándar."
+                ". Si cambias el estándar, al guardar te pregunta si recalculas los registros ya enviados."
               : "Hasta el corte, los pedidos siguen con el estándar y el link de la hoja; en el corte toman los del catálogo. Los registros ya guardados conservan su estándar."
             : "";
         document.getElementById("procesoPlAlerta").innerHTML = "";
@@ -13141,7 +13425,10 @@
               '" se actualiza en ' +
               p.pedidos +
               (p.pedidos === 1 ? " pedido" : " pedidos") +
-              ". Los registros ya guardados conservan su estándar.",
+              "." +
+              (r2(datos.estandar) !== p.estandar
+                ? " Después te pregunta si recalculas los registros ya enviados con el estándar viejo."
+                : ""),
             "Guardar",
             false,
             () => _enviarProcesoModalPl(datos, nuevo),
@@ -13186,7 +13473,46 @@
                       res.pedidosActualizados +
                       (res.pedidosActualizados === 1 ? " pedido." : " pedidos.")
                     : ".");
-            _recargarProcesosPl().then(() => _mensajeProcesosPl("ok", texto));
+            const rc = res.recalcular;
+            _recargarProcesosPl().then(function () {
+              if (!rc || !rc.registros) return _mensajeProcesosPl("ok", texto);
+              // R (01-12): los registros de esos pedidos que se enviaron con
+              // otro estándar. Si no confirma, quedan en la lista.
+              _mensajeProcesosPl(
+                "ok",
+                texto +
+                  " " +
+                  (rc.registros === 1
+                    ? "1 registro ya enviado sigue"
+                    : rc.registros + " registros ya enviados siguen") +
+                  ' con otro estándar: están en "Registros con estándar viejo".',
+              );
+              pedirConfirmarPl(
+                "Recalcular registros ya enviados",
+                (rc.registros === 1
+                  ? "1 registro"
+                  : rc.registros + " registros") +
+                  (rc.pedidos === 1
+                    ? " de 1 pedido"
+                    : " de " + rc.pedidos + " pedidos") +
+                  " se enviaron con otro estándar. ¿Los recalculo con " +
+                  _numPl(rc.estandar) +
+                  " u/h? Cambia su eficiencia y, si el pedido está cerrado, la de Seguimiento paquetes." +
+                  (rc.restantes
+                    ? "\nQuedan " +
+                      rc.restantes +
+                      ' pedidos más para recalcular desde "Registros con estándar viejo".'
+                    : "") +
+                  "\n\nSi el estándar viejo era correcto para lo que ya se hizo, cancela.",
+                "Recalcular",
+                false,
+                () =>
+                  _enviarRecalculoPl(
+                    rc.combinaciones,
+                    '"' + res.nombre + '": ',
+                  ),
+              );
+            });
           })
           .catch(function (err) {
             terminar();
