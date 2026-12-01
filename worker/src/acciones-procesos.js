@@ -20,6 +20,10 @@
 // y alinearProcesosPedidos iguala una vez todas las filas de `procesos` con el
 // catálogo en la ventana del corte. Los registros guardados conservan su
 // estándar.
+//
+// P3 (01-12): cargarProcesos agrega al catálogo varios procesos pegados desde
+// Excel (nombre, estándar y link). Solo crea: lo que ya está igual se omite y
+// lo que está distinto se cambia con Editar.
 
 import {
   _normalizarPedido,
@@ -290,6 +294,150 @@ async function _exigirNombreLibre(env, clave, uso, idPropio) {
 const FILAS_POR_SENTENCIA = 400;
 const MAX_LISTA_VISTA = 50;
 const MAX_AUDITORIA = 1500000;
+
+// ---------------- P3: pegar procesos desde Excel (01-12) ----------------
+
+const MAX_FILAS_CARGA_PROC = 300;
+const MAX_LARGO_CARGA_PROC = 400000;
+
+// Encabezado: si la primera línea nombra las columnas (nombre o proceso y
+// estándar), dice en qué columna está cada dato; si no, devuelve null y el
+// orden es Nombre, Estándar, Link.
+function _columnasCargaProcesos(celdas) {
+  const columnas = {};
+  celdas.forEach((celda, i) => {
+    const t = _normalizarPedido(celda);
+    let campo = "";
+    if (t.includes("estandar") || t.includes("unidadeshora"))
+      campo = "estandar";
+    else if (t.includes("link") || t.includes("enlace")) campo = "link";
+    else if (t.includes("nombre") || t.includes("proceso")) campo = "nombre";
+    if (campo && columnas[campo] === undefined) columnas[campo] = i;
+  });
+  return columnas.nombre !== undefined && columnas.estandar !== undefined
+    ? columnas
+    : null;
+}
+
+// Lee la carga y revisa cada fila con las reglas de crear (_procesoValidado y
+// _exigirNombreLibre), sin escribir. Estados: "nuevo", "igual" (ya está en el
+// catálogo con el mismo estándar y link: se omite) o "error". Las líneas se
+// numeran como en el texto pegado.
+function _analizarCargaProcesos(texto, catalogo, uso) {
+  let columnas = null;
+  let primera = true;
+  const lineas = [];
+  String(texto || "")
+    .split(/\r\n|\r|\n/)
+    .forEach((linea, i) => {
+      if (!linea.trim()) return;
+      const celdas = linea.split("\t").map((c) => c.trim());
+      if (primera) {
+        primera = false;
+        columnas = _columnasCargaProcesos(celdas);
+        if (columnas) return;
+      }
+      lineas.push({ linea: i + 1, celdas });
+    });
+  if (lineas.length > MAX_FILAS_CARGA_PROC)
+    throw new Error(
+      "Son " +
+        lineas.length +
+        " procesos: el máximo por carga es " +
+        MAX_FILAS_CARGA_PROC +
+        ". Divide la carga en partes.",
+    );
+  const indice = columnas || { nombre: 0, estandar: 1, link: 2 };
+  const vistas = new Map();
+  const filas = lineas.map(({ linea, celdas }) => {
+    const celda = (c) =>
+      indice[c] === undefined ? "" : celdas[indice[c]] || "";
+    const fila = {
+      linea,
+      estado: "nuevo",
+      nombre: celda("nombre"),
+      estandar: celda("estandar"),
+      link: celda("link"),
+      mensaje: "",
+    };
+    try {
+      if (!columnas && celdas.length === 1)
+        throw new Error(
+          "Copia las filas desde Excel: las columnas van separadas por tabulador.",
+        );
+      if (!columnas && celdas.slice(3).some(Boolean))
+        throw new Error("Sobran columnas: van Nombre, Estándar y Link.");
+      // "1.200" puede ser mil doscientos o 1,2: no se adivina.
+      if (/^\d{1,3}(\.\d{3})+$/.test(fila.estandar))
+        throw new Error(
+          'Estándar "' +
+            fila.estandar +
+            '": escríbelo sin punto de miles (1200) o con coma si es decimal (1,2).',
+        );
+      const p = _procesoValidado({
+        nombre: fila.nombre,
+        estandar: fila.estandar,
+        link: fila.link,
+      });
+      fila.nombre = p.nombre;
+      fila.estandar = p.estandar;
+      fila.link = p.link;
+      if (vistas.has(p.clave))
+        throw new Error(
+          "Repetido: ya está en la línea " + vistas.get(p.clave) + ".",
+        );
+      vistas.set(p.clave, linea);
+      const c = catalogo.get(p.clave);
+      if (c) {
+        if (c.activo !== 1)
+          throw new Error(
+            'Está inactivo en el catálogo como "' + c.nombre + '": reactívalo.',
+          );
+        if (
+          _redondear2(c.estandar) !== p.estandar ||
+          String(c.link || "") !== p.link
+        )
+          throw new Error(
+            'Ya está en el catálogo como "' +
+              c.nombre +
+              '" con estándar ' +
+              _redondear2(c.estandar) +
+              (c.link ? " y otro link" : " y sin link") +
+              ": cámbialo con Editar.",
+          );
+        fila.estado = "igual";
+        fila.nombre = c.nombre;
+        return fila;
+      }
+      const g = uso.get(p.clave);
+      if (g && g.pedidos.size)
+        throw new Error(
+          "Ya se usa en " +
+            _textoUso(g) +
+            ': agrégalo desde "En uso, fuera del catálogo".',
+        );
+      Object.defineProperty(fila, "clave", {
+        value: p.clave,
+        enumerable: false,
+      });
+    } catch (err) {
+      fila.estado = "error";
+      fila.mensaje = err.message;
+    }
+    return fila;
+  });
+  const nuevos = filas.filter((f) => f.estado === "nuevo");
+  return {
+    filas,
+    nuevos,
+    resumen: {
+      filas: filas.length,
+      nuevos: nuevos.length,
+      iguales: filas.filter((f) => f.estado === "igual").length,
+      errores: filas.filter((f) => f.estado === "error").length,
+    },
+  };
+}
 
 // Plan de la alineación de P2 (ventana del corte), sin escribir. Cada fila de
 // `procesos` toma el estándar y el link de su proceso del catálogo, y también
@@ -954,6 +1102,115 @@ export const accionesProcesos = {
       repetidosQuitados: plan.borrar.length,
       pedidos: plan.resumen.pedidos,
       resumen: plan.resumen,
+    };
+  },
+
+  // P3 (01-12): agrega al catálogo los procesos pegados desde Excel.
+  // datos: { texto, soloSimular }
+  // - Columnas Nombre, Estándar y Link (opcional), en ese orden o con
+  //   encabezado. Cada fila se revisa con las reglas de crear un proceso.
+  // - Solo crea: un proceso que ya está igual se omite; con otro estándar o
+  //   link, o inactivo, es error (se cambia con Editar o se reactiva).
+  // - Como el resto del catálogo, funciona antes del corte. Guardar es todo
+  //   o nada; un reintento tras un error de red encuentra los procesos ya
+  //   creados como "igual" y responde sin cambios.
+  async cargarProcesos(datos, env, ctx, ip, sesion) {
+    const texto = String(datos.texto || "");
+    if (texto.length > MAX_LARGO_CARGA_PROC)
+      throw new Error(
+        "El texto pegado es demasiado largo: divide la carga en partes de hasta " +
+          MAX_FILAS_CARGA_PROC +
+          " procesos.",
+      );
+    const { results } = await env.DB.prepare(
+      "SELECT nombre, clave, estandar, link, activo FROM catalogo_procesos",
+    ).all();
+    const catalogo = new Map(results.map((r) => [String(r.clave), r]));
+    const { filas, nuevos, resumen } = _analizarCargaProcesos(
+      texto,
+      catalogo,
+      await _usoProcesos(env),
+    );
+    if (datos.soloSimular === true)
+      return {
+        success: true,
+        simulacion: true,
+        filas,
+        resumen,
+        guardable: resumen.errores === 0 && resumen.nuevos > 0,
+      };
+
+    if (resumen.errores)
+      throw new Error(
+        (resumen.errores === 1
+          ? "1 fila tiene"
+          : resumen.errores + " filas tienen") +
+          " error: revisa la vista previa. No se guardó nada.",
+      );
+    if (!nuevos.length)
+      return {
+        success: true,
+        sinCambios: true,
+        agregados: 0,
+        omitidos: resumen.iguales,
+      };
+
+    const ahora = _ahoraISO();
+    const lista = nuevos.map((f) => ({
+      nombre: f.nombre,
+      clave: f.clave,
+      estandar: f.estandar,
+      link: f.link,
+    }));
+    const condicion =
+      "EXISTS(SELECT 1 FROM catalogo_procesos WHERE clave IN " +
+      "(SELECT json_extract(value, '$.clave') FROM json_each(?)))";
+    const binds = [JSON.stringify(lista)];
+    try {
+      await env.DB.batch([
+        _auditoriaConGuarda(
+          env,
+          sesion,
+          {
+            llave:
+              lista.length === 1
+                ? lista[0].nombre
+                : "(carga de " + lista.length + " procesos)",
+            accion: "cargar",
+            despues: {
+              procesos: lista.map((p) => ({
+                nombre: p.nombre,
+                estandar: p.estandar,
+                link: p.link,
+              })),
+            },
+          },
+          condicion,
+          binds,
+        ),
+        env.DB.prepare(
+          "INSERT INTO catalogo_procesos (nombre, clave, estandar, link, general, activo, creado_en, actualizado_en) " +
+            "SELECT json_extract(value, '$.nombre'), json_extract(value, '$.clave'), " +
+            "json_extract(value, '$.estandar'), json_extract(value, '$.link'), 0, 1, ?, ? " +
+            "FROM json_each(?)",
+        ).bind(ahora, ahora, JSON.stringify(lista)),
+      ]);
+    } catch (err) {
+      const guarda = await env.DB.prepare(
+        "SELECT CASE WHEN " + condicion + " THEN 1 ELSE 0 END AS si",
+      )
+        .bind(...binds)
+        .first();
+      if (guarda && guarda.si === 1)
+        throw new Error(
+          "Uno de los procesos de la carga se creó en el catálogo mientras guardabas. Vuelve a revisar la carga.",
+        );
+      throw _errorUnico(err);
+    }
+    return {
+      success: true,
+      agregados: lista.length,
+      omitidos: resumen.iguales,
     };
   },
 };

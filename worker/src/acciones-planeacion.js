@@ -16,6 +16,10 @@
 // (cargarEanes: la vista previa funciona ya; guardar exige el interruptor).
 // F5 · P2: los procesos de un pedido salen del catálogo de procesos
 // (catalogo_procesos, módulo Procesos en acciones-procesos.js).
+// Corte (01-12): un pedido nuevo nace con su EAN 0 por las unidades pedidas,
+// que se quita solo al cargarle EAN reales (_ean0Automatico); una actividad
+// interna, con su EAN 0 sin límite. cargarPedidos monta varios pedidos
+// pegados desde Excel con las mismas reglas de Crear pedido.
 
 import {
   _normalizarPedido,
@@ -296,6 +300,183 @@ function _procesoDelCatalogo(p, catalogo) {
         '" está inactivo en el catálogo: reactívalo en el módulo Procesos o elige otro.',
     );
   return { clave, ...c };
+}
+
+// Lo que necesita validar un pedido nuevo (crearPedido y cargarPedidos): los
+// clientes activos, las sublíneas ya usadas y el catálogo de procesos. Se lee
+// una vez por envío, también en una carga de muchos pedidos.
+async function _contextoPedidoNuevo(env) {
+  const { results: clientes } = await env.DB.prepare(
+    "SELECT nombre FROM clientes WHERE activo = 1",
+  ).all();
+  return {
+    clientes,
+    usadas: await _sublineasUsadas(env),
+    catalogo: await _catalogoProcesos(env),
+  };
+}
+
+// Valida un pedido nuevo con las reglas de Crear pedido y devuelve lo que se
+// escribe. Lanza el primer error que encuentra.
+function _validarPedidoNuevo(datos, contexto) {
+  const interna = datos.tipo === "interna";
+  const etapas = datos.tipo === "etapas";
+  if (!interna && !etapas && datos.tipo !== "pedido")
+    throw new Error("Tipo de pedido no válido.");
+
+  // --- Unidades o nombre ---
+  let unidades = 0;
+  let nombreInterna = "";
+  if (interna) {
+    nombreInterna = _limpiar(datos.nombre);
+    if (nombreInterna.length < 2 || nombreInterna.length > 60)
+      throw new Error(
+        "El nombre de la actividad debe tener entre 2 y 60 caracteres.",
+      );
+    if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(nombreInterna))
+      throw new Error(
+        "El nombre de la actividad solo puede tener letras, números, espacios, punto, guion y guion bajo.",
+      );
+  } else {
+    unidades = Number(datos.unidades);
+    if (
+      !Number.isInteger(unidades) ||
+      unidades < 1 ||
+      unidades > MAX_UNIDADES_PEDIDO
+    )
+      throw new Error(
+        "Las unidades pedidas deben ser un número entero mayor que 0.",
+      );
+  }
+
+  // --- Cliente: de la tabla, activo ---
+  const claveCliente = _normalizarPedido(datos.cliente);
+  if (!claveCliente) throw new Error("Selecciona el cliente.");
+  const cliente = contexto.clientes.find(
+    (c) => _normalizarPedido(c.nombre) === claveCliente,
+  );
+  if (!cliente)
+    throw new Error(
+      'El cliente "' +
+        _limpiar(datos.cliente) +
+        '" no está en la lista de clientes activos.',
+    );
+
+  // --- Evento y clasificación: listas fijas ---
+  const evento = EVENTOS_PEDIDO.find(
+    (v) => _normalizarPedido(v) === _normalizarPedido(datos.evento),
+  );
+  if (!evento) throw new Error("Selecciona un evento de la lista.");
+  const clasificacion = CLASIFICACIONES_PEDIDO.find(
+    (v) => _normalizarPedido(v) === _normalizarPedido(datos.clasificacion),
+  );
+  if (!clasificacion)
+    throw new Error("Selecciona una clasificación de la lista.");
+
+  // --- Sublíneas: texto libre, con la escritura ya usada si existe ---
+  const sublineas = [];
+  const vistasSub = new Set();
+  (Array.isArray(datos.sublineas) ? datos.sublineas : []).forEach((s) => {
+    const texto = _limpiar(s);
+    const clave = _normalizarPedido(texto);
+    if (!clave || vistasSub.has(clave)) return;
+    if (texto.length > 60)
+      throw new Error('La sublínea "' + texto + '" pasa de 60 caracteres.');
+    vistasSub.add(clave);
+    sublineas.push(
+      contexto.usadas.has(clave) ? contexto.usadas.get(clave).nombre : texto,
+    );
+  });
+  if (sublineas.length === 0) throw new Error("Agrega al menos una sublínea.");
+  if (sublineas.length > MAX_SUBLINEAS)
+    throw new Error("Máximo " + MAX_SUBLINEAS + " sublíneas por pedido.");
+  if (etapas && sublineas.length !== 1)
+    throw new Error("Un pedido por etapas lleva una sola sublínea.");
+
+  // --- Procesos: del catálogo activo, con su estándar y su link ---
+  const procesos = [];
+  const vistosProc = new Set();
+  (Array.isArray(datos.procesos) ? datos.procesos : []).forEach((p) => {
+    const clave = _normalizarPedido(_limpiar(p && p.nombre));
+    if (clave && vistosProc.has(clave))
+      throw new Error('El proceso "' + _limpiar(p.nombre) + '" está repetido.');
+    const c = _procesoDelCatalogo(p, contexto.catalogo);
+    vistosProc.add(c.clave);
+    procesos.push({ ...c, cuenta: etapas && p.cuenta === true });
+  });
+  if (procesos.length === 0) throw new Error("Agrega al menos un proceso.");
+  if (procesos.length > MAX_PROCESOS)
+    throw new Error("Máximo " + MAX_PROCESOS + " procesos por pedido.");
+  // Etapas: los procesos que cuentan, en el orden de la lista. El código
+  // de cada etapa no cambia nunca: queda guardado en sus registros.
+  const listaEtapas = procesos.filter((p) => p.cuenta);
+  listaEtapas.forEach((p, i) => {
+    p.orden = i + 1;
+    p.etapaEan = PREFIJO_ETAPA + (i + 1);
+  });
+  if (etapas && listaEtapas.length === 0)
+    throw new Error(
+      "Marca al menos un proceso como etapa (que cuenta unidades).",
+    );
+
+  return {
+    interna,
+    etapas,
+    unidades,
+    nombreInterna,
+    cliente,
+    evento,
+    clasificacion,
+    sublineas,
+    procesos,
+    listaEtapas,
+  };
+}
+
+// EAN 0 con el que nace un pedido (01-12). Si el pedido solo tiene esa fila
+// (EAN 0 con tope) y nunca tuvo registros, al cargarle EAN reales se quita
+// para que sus unidades no cuenten dos veces. Devuelve la fila o null.
+function _ean0Automatico(eanes) {
+  if (eanes.length !== 1) return null;
+  const e = eanes[0];
+  return e.ean === "0" && !e.sinLimite && e.registros === 0 ? e : null;
+}
+
+// Guarda del batch que quita el EAN 0 automático: el pedido sigue con solo esa
+// fila, con tope, y no le llegó ningún registro.
+function _guardaEan0Automatico(pedido) {
+  return {
+    condicion:
+      "(SELECT COUNT(*) FROM validacion_eanes WHERE numero_pedido = ?) <> 1 OR " +
+      "NOT EXISTS(SELECT 1 FROM validacion_eanes WHERE numero_pedido = ? " +
+      "AND ean_producto = '0' AND sin_limite = 0) OR " +
+      "EXISTS(SELECT 1 FROM registros WHERE numero_pedido = ? AND ean = '0')",
+    binds: [pedido, pedido, pedido],
+  };
+}
+
+// Sentencias que quitan el EAN 0 automático, con su fila de auditoría.
+function _sentenciasQuitarEan0(env, pedido, fila, sesion, ahora) {
+  return [
+    _auditoria(env, {
+      tabla: "validacion_eanes",
+      llave: pedido,
+      accion: "eliminar",
+      antes: {
+        ean: "0",
+        sublinea: fila.sublinea,
+        unidades: fila.totales,
+        sinLimite: false,
+      },
+      despues: { motivo: "EAN 0 automático: el pedido recibió EAN reales" },
+      cedula: sesion.cedula,
+      nombre: sesion.nombre || "",
+      hechoEn: ahora,
+    }),
+    env.DB.prepare(
+      "DELETE FROM validacion_eanes WHERE numero_pedido = ? AND ean_producto = '0'",
+    ).bind(pedido),
+  ];
 }
 
 // Valor de una lista fija. Si equivale al que ya tiene el pedido (y no difiere
@@ -594,6 +775,24 @@ async function _errorBatchEan(env, errLote, condicion, binds, mensajeUnico) {
 
 const MAX_FILAS_CARGA = 300;
 const MAX_LARGO_CARGA = 100000;
+// Carga masiva de pedidos (01-12).
+const MAX_FILAS_CARGA_PEDIDOS = 100;
+const COLUMNAS_CARGA_PEDIDOS = [
+  "unidades",
+  "cliente",
+  "sublinea",
+  "evento",
+  "clasificacion",
+  "procesos",
+];
+const NOMBRE_COLUMNA_PEDIDOS = {
+  unidades: "Unidades",
+  cliente: "Cliente",
+  sublinea: "Sublínea",
+  evento: "Evento",
+  clasificacion: "Clasificación",
+  procesos: "Procesos",
+};
 
 // Unidades pegadas: entero sin separadores o con puntos de miles exactos
 // ("1.200", "12.500"). La coma es decimal en Colombia: no se acepta. Devuelve
@@ -642,6 +841,169 @@ function _columnasCarga(celdas) {
   return columnas.ean !== undefined && columnas.unidades !== undefined
     ? columnas
     : null;
+}
+
+// Encabezado de la carga de pedidos: si la primera línea nombra las columnas,
+// dice en qué columna está cada dato; si no, devuelve null (orden fijo).
+function _columnasCargaPedidos(celdas) {
+  const columnas = {};
+  celdas.forEach((celda, i) => {
+    const t = _normalizarPedido(celda);
+    let campo = "";
+    if (t.includes("unidad") || t.includes("cantidad")) campo = "unidades";
+    else if (t.includes("cliente")) campo = "cliente";
+    else if (t.includes("sublinea")) campo = "sublinea";
+    else if (t.includes("evento")) campo = "evento";
+    else if (t.includes("clasific")) campo = "clasificacion";
+    else if (t.includes("proceso")) campo = "procesos";
+    if (campo && columnas[campo] === undefined) columnas[campo] = i;
+  });
+  return columnas.unidades !== undefined && columnas.cliente !== undefined
+    ? columnas
+    : null;
+}
+
+// Lista de una celda separada por ";" (sublíneas o procesos).
+function _listaCelda(texto) {
+  return String(texto || "")
+    .split(";")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+// Lee la carga de pedidos y revisa cada fila con las reglas de Crear pedido,
+// sin escribir. A cada fila válida le asigna el número que tendría, contando
+// los de las filas anteriores. Las líneas se numeran como en el texto pegado.
+function _analizarCargaPedidos(texto, contexto, existentes) {
+  let columnas = null;
+  let primera = true;
+  const lineas = [];
+  String(texto || "")
+    .split(/\r\n|\r|\n/)
+    .forEach((linea, i) => {
+      if (!linea.trim()) return;
+      const celdas = linea.split("\t").map((c) => c.trim());
+      if (primera) {
+        primera = false;
+        columnas = _columnasCargaPedidos(celdas);
+        if (columnas) {
+          const faltan = COLUMNAS_CARGA_PEDIDOS.filter(
+            (c) => columnas[c] === undefined,
+          );
+          if (faltan.length)
+            throw new Error(
+              "Al encabezado le falta la columna " +
+                faltan.map((c) => NOMBRE_COLUMNA_PEDIDOS[c]).join(", ") +
+                ". Columnas: " +
+                COLUMNAS_CARGA_PEDIDOS.map(
+                  (c) => NOMBRE_COLUMNA_PEDIDOS[c],
+                ).join(", ") +
+                ".",
+            );
+          return;
+        }
+      }
+      lineas.push({ linea: i + 1, celdas });
+    });
+  if (lineas.length > MAX_FILAS_CARGA_PEDIDOS)
+    throw new Error(
+      "Son " +
+        lineas.length +
+        " pedidos: el máximo por carga es " +
+        MAX_FILAS_CARGA_PEDIDOS +
+        ". Divide la carga en partes.",
+    );
+  const indice =
+    columnas ||
+    Object.fromEntries(COLUMNAS_CARGA_PEDIDOS.map((c, i) => [c, i]));
+
+  const numeros = new Set(existentes);
+  const vistas = new Map();
+  const filas = lineas.map(({ linea, celdas }) => {
+    const celda = (c) => celdas[indice[c]] || "";
+    const fila = {
+      linea,
+      estado: "ok",
+      pedido: "",
+      unidades: celda("unidades"),
+      cliente: celda("cliente"),
+      sublineas: _listaCelda(celda("sublinea")),
+      evento: celda("evento"),
+      clasificacion: celda("clasificacion"),
+      procesos: _listaCelda(celda("procesos")),
+      mensaje: "",
+      aviso: "",
+    };
+    try {
+      if (!columnas && celdas.length < COLUMNAS_CARGA_PEDIDOS.length)
+        throw new Error(
+          celdas.length === 1
+            ? "Copia las filas desde Excel: las columnas van separadas por tabulador."
+            : "Faltan columnas: van Unidades, Cliente, Sublínea, Evento, Clasificación y Procesos.",
+        );
+      if (
+        !columnas &&
+        celdas.slice(COLUMNAS_CARGA_PEDIDOS.length).some(Boolean)
+      )
+        throw new Error("Sobran columnas después de Procesos.");
+      const unidades = _unidadesPegadas(fila.unidades);
+      if (unidades === "") throw new Error("Faltan las unidades.");
+      if (unidades === null)
+        throw new Error(
+          'Unidades "' + fila.unidades + '" no válidas: un número entero.',
+        );
+      fila.unidades = unidades;
+      const datos = _validarPedidoNuevo(
+        {
+          tipo: "pedido",
+          unidades,
+          cliente: fila.cliente,
+          sublineas: fila.sublineas,
+          evento: fila.evento,
+          clasificacion: fila.clasificacion,
+          procesos: fila.procesos.map((nombre) => ({ nombre })),
+        },
+        contexto,
+      );
+      fila.cliente = datos.cliente.nombre;
+      fila.sublineas = datos.sublineas;
+      fila.evento = datos.evento;
+      fila.clasificacion = datos.clasificacion;
+      fila.procesos = datos.procesos.map((p) => p.nombre);
+      fila.pedido = _numeroAutomatico(unidades, datos.procesos, numeros);
+      numeros.add(_normalizarPedido(fila.pedido));
+      // Fila igual a otra: se crean los dos, pero se avisa (puede ser un
+      // pegado doble).
+      const clave = JSON.stringify([
+        unidades,
+        _normalizarPedido(fila.cliente),
+        fila.sublineas.map(_normalizarPedido),
+        fila.evento,
+        fila.clasificacion,
+        fila.procesos.map(_normalizarPedido),
+      ]);
+      if (vistas.has(clave))
+        fila.aviso =
+          "Igual a la línea " + vistas.get(clave) + ": se crea otro pedido.";
+      else vistas.set(clave, linea);
+      Object.defineProperty(fila, "datos", { value: datos, enumerable: false });
+    } catch (err) {
+      fila.estado = "error";
+      fila.mensaje = err.message;
+    }
+    return fila;
+  });
+  const ok = filas.filter((f) => f.estado === "ok");
+  return {
+    filas,
+    resumen: {
+      filas: filas.length,
+      pedidos: ok.length,
+      errores: filas.length - ok.length,
+      avisos: filas.filter((f) => f.aviso).length,
+      unidades: ok.reduce((s, f) => s + f.unidades, 0),
+    },
+  };
 }
 
 // Lee el texto pegado y revisa cada fila con las reglas de guardarEan, sin
@@ -1113,115 +1475,23 @@ export const accionesPlaneacion = {
 
     try {
       await _exigirCatalogoEnApp(env, "pedidos");
-      await _exigirCatalogoEnApp(env, "procesos");
+            await _exigirCatalogoEnApp(env, "procesos");
 
-      const interna = datos.tipo === "interna";
-      const etapas = datos.tipo === "etapas";
-      if (!interna && !etapas && datos.tipo !== "pedido")
-        throw new Error("Tipo de pedido no válido.");
+      const {
+        interna,
+        etapas,
+        unidades,
+        nombreInterna,
+        cliente,
+        evento,
+        clasificacion,
+        sublineas,
+        procesos,
+        listaEtapas,
+      } = _validarPedidoNuevo(datos, await _contextoPedidoNuevo(env));
 
-      // --- Unidades o nombre ---
-      let unidades = 0;
-      let nombreInterna = "";
-      if (interna) {
-        nombreInterna = _limpiar(datos.nombre);
-        if (nombreInterna.length < 2 || nombreInterna.length > 60)
-          throw new Error(
-            "El nombre de la actividad debe tener entre 2 y 60 caracteres.",
-          );
-        if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(nombreInterna))
-          throw new Error(
-            "El nombre de la actividad solo puede tener letras, números, espacios, punto, guion y guion bajo.",
-          );
-      } else {
-        unidades = Number(datos.unidades);
-        if (
-          !Number.isInteger(unidades) ||
-          unidades < 1 ||
-          unidades > MAX_UNIDADES_PEDIDO
-        )
-          throw new Error(
-            "Las unidades pedidas deben ser un número entero mayor que 0.",
-          );
-      }
-
-      // --- Cliente: de la tabla, activo ---
-      const claveCliente = _normalizarPedido(datos.cliente);
-      if (!claveCliente) throw new Error("Selecciona el cliente.");
-      const { results: clientes } = await env.DB.prepare(
-        "SELECT nombre FROM clientes WHERE activo = 1",
-      ).all();
-      const cliente = clientes.find(
-        (c) => _normalizarPedido(c.nombre) === claveCliente,
-      );
-      if (!cliente)
-        throw new Error(
-          'El cliente "' +
-            _limpiar(datos.cliente) +
-            '" no está en la lista de clientes activos.',
-        );
-
-      // --- Evento y clasificación: listas fijas ---
-      const evento = EVENTOS_PEDIDO.find(
-        (v) => _normalizarPedido(v) === _normalizarPedido(datos.evento),
-      );
-      if (!evento) throw new Error("Selecciona un evento de la lista.");
-      const clasificacion = CLASIFICACIONES_PEDIDO.find(
-        (v) => _normalizarPedido(v) === _normalizarPedido(datos.clasificacion),
-      );
-      if (!clasificacion)
-        throw new Error("Selecciona una clasificación de la lista.");
-
-      // --- Sublíneas: texto libre, con la escritura ya usada si existe ---
-      const usadas = await _sublineasUsadas(env);
-      const sublineas = [];
-      const vistasSub = new Set();
-      (Array.isArray(datos.sublineas) ? datos.sublineas : []).forEach((s) => {
-        const texto = _limpiar(s);
-        const clave = _normalizarPedido(texto);
-        if (!clave || vistasSub.has(clave)) return;
-        if (texto.length > 60)
-          throw new Error('La sublínea "' + texto + '" pasa de 60 caracteres.');
-        vistasSub.add(clave);
-        sublineas.push(usadas.has(clave) ? usadas.get(clave).nombre : texto);
-      });
-      if (sublineas.length === 0)
-        throw new Error("Agrega al menos una sublínea.");
-      if (sublineas.length > MAX_SUBLINEAS)
-        throw new Error("Máximo " + MAX_SUBLINEAS + " sublíneas por pedido.");
-      if (etapas && sublineas.length !== 1)
-        throw new Error("Un pedido por etapas lleva una sola sublínea.");
-
-      // --- Procesos: del catálogo activo, con su estándar y su link ---
-      const catalogo = await _catalogoProcesos(env);
-      const procesos = [];
-      const vistosProc = new Set();
-      (Array.isArray(datos.procesos) ? datos.procesos : []).forEach((p) => {
-        const clave = _normalizarPedido(_limpiar(p && p.nombre));
-        if (clave && vistosProc.has(clave))
-          throw new Error(
-            'El proceso "' + _limpiar(p.nombre) + '" está repetido.',
-          );
-        const c = _procesoDelCatalogo(p, catalogo);
-        vistosProc.add(c.clave);
-        procesos.push({ ...c, cuenta: etapas && p.cuenta === true });
-      });
-      if (procesos.length === 0) throw new Error("Agrega al menos un proceso.");
-      if (procesos.length > MAX_PROCESOS)
-        throw new Error("Máximo " + MAX_PROCESOS + " procesos por pedido.");
-      // Etapas: los procesos que cuentan, en el orden de la lista. El código
-      // de cada etapa no cambia nunca: queda guardado en sus registros.
-      const listaEtapas = procesos.filter((p) => p.cuenta);
-      listaEtapas.forEach((p, i) => {
-        p.orden = i + 1;
-        p.etapaEan = PREFIJO_ETAPA + (i + 1);
-      });
-      if (etapas && listaEtapas.length === 0)
-        throw new Error(
-          "Marca al menos un proceso como etapa (que cuenta unidades).",
-        );
-
-      const sinLimite = interna && datos.sinLimite === true;
+      // Una actividad interna nace siempre con su EAN 0 sin límite (01-12).
+      const sinLimite = interna;
       const fecha = _fechaHoyBogota();
       const ahora = _ahoraISO();
       const guardaCatalogo = _guardaCatalogo(procesos);
@@ -1329,6 +1599,16 @@ export const accionesPlaneacion = {
                 "VALUES (?, '0', ?, 0, 1, ?)",
             ).bind(pedido, sublineas[0], ahora),
           );
+        } else {
+          // Pedido normal (01-12): EAN 0 por las unidades pedidas, con tope y
+          // referente, así el registro no pide EAN. Si le cargan EAN reales,
+          // se quita solo mientras no tenga registros (_ean0Automatico).
+          lote.push(
+            env.DB.prepare(
+              "INSERT INTO validacion_eanes (numero_pedido, ean_producto, sublinea, unidades_totales, sin_limite, actualizado_en) " +
+                "VALUES (?, '0', ?, ?, 0, ?)",
+            ).bind(pedido, sublineas[0], unidades, ahora),
+          );
         }
 
         try {
@@ -1341,6 +1621,7 @@ export const accionesPlaneacion = {
             procesos: procesos.length,
             etapas: listaEtapas.length,
             sinLimite,
+            ean0Unidades: sinLimite || etapas ? 0 : unidades,
           };
         } catch (errLote) {
           // Si el número ya existe, alguien lo tomó entre la lectura y el
@@ -2434,9 +2715,16 @@ export const accionesPlaneacion = {
       sinLimite,
       estado: actual ? _estadoContador(actual.ocupado, totales, sinLimite) : "",
     };
+    // El primer EAN real de un pedido que solo tiene su EAN 0 automático lo
+    // reemplaza (01-12).
+    const quitaCero = !actual && !esCero ? _ean0Automatico(estado.eanes) : null;
     const efecto = _efectoCierre(
       cerradoAntes,
-      _pedidoCerrado(estado.eanes.filter((e) => e !== actual).concat([nuevo])),
+      _pedidoCerrado(
+        estado.eanes
+          .filter((e) => e !== actual && e !== quitaCero)
+          .concat([nuevo]),
+      ),
     );
     if (efecto && datos.efectoAceptado !== efecto)
       return { success: true, pedido, ean, confirmar: efecto };
@@ -2470,6 +2758,11 @@ export const accionesPlaneacion = {
           "FROM registros WHERE numero_pedido = ? AND ean = ? AND anulado = 0), 0) > ?";
         binds.push(pedido, actual.ean, totales);
       }
+    }
+    if (quitaCero) {
+      const g = _guardaEan0Automatico(pedido);
+      condicion += " OR " + g.condicion;
+      binds.push(...g.binds);
     }
 
     const ahora = _ahoraISO();
@@ -2521,6 +2814,10 @@ export const accionesPlaneacion = {
         ).bind(pedido, ean, sublinea, totales, sinLimite ? 1 : 0, ahora),
       );
     }
+    if (quitaCero)
+      lote.push(
+        ..._sentenciasQuitarEan0(env, pedido, quitaCero, sesion, ahora),
+      );
 
     try {
       await env.DB.batch(lote);
@@ -2539,6 +2836,7 @@ export const accionesPlaneacion = {
       success: true,
       pedido,
       ean,
+      quitoEan0: quitaCero ? quitaCero.totales : null,
       efecto: completo === null ? "" : _efectoCierre(cerradoAntes, completo),
       vista: await _vista(),
     };
@@ -2767,14 +3065,18 @@ export const accionesPlaneacion = {
           .filter((e) => _esEanReferente(e.ean, e.sinLimite, e.totales))
           .reduce((s, e) => s + e.totales, 0),
       );
-    const sumaDespues = _sumaReferentes(estado.eanes.concat(agregados));
+    // Una carga con EAN reales y sin EAN 0 reemplaza al EAN 0 automático
+    // (01-12).
+    const quitaCero =
+      nuevos.length && !filas.some((f) => f.ean === "0")
+        ? _ean0Automatico(estado.eanes)
+        : null;
+    const quedan = estado.eanes.filter((e) => e !== quitaCero);
+    const sumaDespues = _sumaReferentes(quedan.concat(agregados));
     const cerradoAntes = _pedidoCerrado(estado.eanes);
     const efecto = errores
       ? ""
-      : _efectoCierre(
-          cerradoAntes,
-          _pedidoCerrado(estado.eanes.concat(agregados)),
-        );
+      : _efectoCierre(cerradoAntes, _pedidoCerrado(quedan.concat(agregados)));
     const resumen = {
       filas: filas.length,
       nuevos: nuevos.length,
@@ -2785,6 +3087,7 @@ export const accionesPlaneacion = {
       sumaEanDespues: sumaDespues,
       unidadesPedidas,
       alertaSuma: _alertaSumaEan(sumaDespues, unidadesPedidas),
+      quitaEan0: quitaCero ? quitaCero.totales : null,
     };
     if (simular)
       return {
@@ -2824,7 +3127,7 @@ export const accionesPlaneacion = {
     const formas = _distintos(
       nuevos.flatMap((n) => _formasEan(n.ean).map((f) => f.toUpperCase())),
     );
-    const condicion =
+    let condicion =
       "EXISTS(SELECT 1 FROM justificaciones WHERE pedido = ?) OR " +
       "EXISTS(SELECT 1 FROM validacion_eanes WHERE numero_pedido = ? " +
       "AND UPPER(ean_producto) IN (SELECT value FROM json_each(?))) OR " +
@@ -2838,6 +3141,11 @@ export const accionesPlaneacion = {
       JSON.stringify(sublineas),
       sublineas.length,
     ];
+    if (quitaCero) {
+      const g = _guardaEan0Automatico(pedido);
+      condicion += " OR " + g.condicion;
+      binds.push(...g.binds);
+    }
     const lista = nuevos.map((n) => ({
       ean: n.ean,
       sublinea: n.sublinea,
@@ -2866,6 +3174,9 @@ export const accionesPlaneacion = {
             "json_extract(value, '$.sublinea'), json_extract(value, '$.unidades'), 0, ? " +
             "FROM json_each(?)",
         ).bind(pedido, ahora, JSON.stringify(lista)),
+        ...(quitaCero
+          ? _sentenciasQuitarEan0(env, pedido, quitaCero, sesion, ahora)
+          : []),
       ]);
     } catch (errLote) {
       throw await _errorBatchEan(
@@ -2883,8 +3194,224 @@ export const accionesPlaneacion = {
       pedido,
       agregados: nuevos.length,
       omitidos: resumen.iguales,
+      quitoEan0: resumen.quitaEan0,
       efecto: completo === null ? "" : _efectoCierre(cerradoAntes, completo),
       vista: await _vista(),
     };
+  },
+
+  // Corte (01-12): carga masiva de pedidos pegados desde Excel, una fila por
+  // pedido. datos: { idEnvio, texto, soloSimular }
+  // - Columnas: Unidades, Cliente, Sublínea, Evento, Clasificación y
+  //   Procesos, en ese orden o con encabezado. Sublíneas y procesos van
+  //   separados por ";" dentro de su celda.
+  // - Cada fila se valida con las reglas de Crear pedido
+  //   (_validarPedidoNuevo), lleva número automático y nace con su EAN 0 por
+  //   las unidades. Solo pedidos normales: los pedidos por etapas y las
+  //   actividades internas se crean con el formulario.
+  // - soloSimular: vista previa con el número de cada pedido, sin escribir;
+  //   funciona también antes del corte.
+  // - Guardar: interruptor, todo o nada, y el mismo idEnvio no crea dos veces.
+  //   Si otro pedido toma un número entre la revisión y el guardado, se
+  //   vuelve a numerar: los números de la respuesta son los definitivos.
+  async cargarPedidos(datos, env, ctx, ip, sesion) {
+    const simular = datos.soloSimular === true;
+    const texto = String(datos.texto || "");
+    if (texto.length > MAX_LARGO_CARGA)
+      throw new Error(
+        "El texto pegado es demasiado largo: divide la carga en partes de hasta " +
+          MAX_FILAS_CARGA_PEDIDOS +
+          " pedidos.",
+      );
+    if (simular) {
+      const contexto = await _contextoPedidoNuevo(env);
+      const analisis = _analizarCargaPedidos(
+        texto,
+        contexto,
+        await _numerosExistentes(env),
+      );
+      return {
+        success: true,
+        simulacion: true,
+        ...analisis,
+        guardable:
+          analisis.resumen.errores === 0 && analisis.resumen.pedidos > 0,
+        edicionHabilitada: await _edicionHabilitada(env, [
+          "pedidos",
+          "procesos",
+        ]),
+      };
+    }
+
+    if (!String(datos.idEnvio || "").trim())
+      throw new Error("Falta el identificador del envío. Recarga la página.");
+    const huella = await _huellaPayload("cargarPedidos", {
+      idEnvio: datos.idEnvio,
+      texto,
+    });
+    const chequeo = await _chequearIdempotencia(env, huella);
+    if (chequeo.duplicado) return chequeo.respuesta;
+    if (chequeo.enProceso)
+      return {
+        success: false,
+        message:
+          "Esta carga ya se está guardando (posible doble envío). Espera unos segundos y revisa la lista antes de reintentar.",
+      };
+
+    try {
+      await _exigirCatalogoEnApp(env, "pedidos");
+      await _exigirCatalogoEnApp(env, "procesos");
+      const contexto = await _contextoPedidoNuevo(env);
+      const fecha = _fechaHoyBogota();
+      let respuesta = null;
+      for (let intento = 1; intento <= 3 && !respuesta; intento++) {
+        const { filas, resumen } = _analizarCargaPedidos(
+          texto,
+          contexto,
+          await _numerosExistentes(env),
+        );
+        if (resumen.errores)
+          throw new Error(
+            (resumen.errores === 1
+              ? "1 fila tiene"
+              : resumen.errores + " filas tienen") +
+              " error: revisa la vista previa. No se guardó nada.",
+          );
+        if (!resumen.pedidos) throw new Error("No hay pedidos para guardar.");
+        const ok = filas.filter((f) => f.estado === "ok");
+        const ahora = _ahoraISO();
+        const numeros = ok.map((f) => f.pedido);
+        const usados = new Map();
+        ok.forEach((f) => f.datos.procesos.forEach((p) => usados.set(p.id, p)));
+        const guardaCatalogo = _guardaCatalogo([...usados.values()]);
+        const condicion =
+          "EXISTS(SELECT 1 FROM pedidos WHERE numero_pedido IN (SELECT value FROM json_each(?))) OR " +
+          "EXISTS(SELECT 1 FROM validacion_eanes WHERE numero_pedido IN (SELECT value FROM json_each(?))) OR " +
+          guardaCatalogo.condicion;
+        const binds = [
+          JSON.stringify(numeros),
+          JSON.stringify(numeros),
+          ...guardaCatalogo.binds,
+        ];
+        const auditorias = ok.map((f) => ({
+          pedido: f.pedido,
+          despues: {
+            pedido: f.pedido,
+            tipo: "pedido",
+            unidadesPedidas: f.datos.unidades,
+            cliente: f.datos.cliente.nombre,
+            sublineas: f.datos.sublineas,
+            evento: f.datos.evento,
+            clasificacion: f.datos.clasificacion,
+            fecha,
+            procesos: f.datos.procesos.map((p) => ({
+              nombre: p.nombre,
+              estandar: p.estandar,
+              link: p.link,
+            })),
+            sinLimite: false,
+            carga: true,
+          },
+        }));
+        const pedidos = ok.flatMap((f) =>
+          f.datos.sublineas.map((s) => ({
+            pedido: f.pedido,
+            cliente: f.datos.cliente.nombre,
+            sublinea: s,
+            evento: f.datos.evento,
+            clasificacion: f.datos.clasificacion,
+            unidades: f.datos.unidades,
+          })),
+        );
+        const procesos = ok.flatMap((f) =>
+          f.datos.procesos.map((p) => ({
+            pedido: f.pedido,
+            nombre: p.nombre,
+            estandar: p.estandar,
+            link: p.link,
+          })),
+        );
+        const eanes = ok.map((f) => ({
+          pedido: f.pedido,
+          sublinea: f.datos.sublineas[0],
+          unidades: f.datos.unidades,
+        }));
+        const lote = [
+          // Una fila de auditoría por pedido; la guarda va en todas.
+          env.DB.prepare(
+            "INSERT INTO auditoria_catalogos (tabla, llave, accion, antes, despues, cedula, nombre, hecho_en) " +
+              "SELECT 'pedidos', json_extract(value, '$.pedido'), 'crear', NULL, " +
+              "json_extract(value, '$.despues'), ?, ?, CASE WHEN " +
+              condicion +
+              " THEN NULL ELSE ? END FROM json_each(?)",
+          ).bind(
+            sesion.cedula,
+            sesion.nombre || "",
+            ...binds,
+            ahora,
+            JSON.stringify(auditorias),
+          ),
+          env.DB.prepare(
+            "INSERT INTO pedidos (numero_pedido, cliente, sublinea, evento, clasificacion_proceso, fecha, unidades_pedidas, tipo) " +
+              "SELECT json_extract(value, '$.pedido'), json_extract(value, '$.cliente'), " +
+              "json_extract(value, '$.sublinea'), json_extract(value, '$.evento'), " +
+              "json_extract(value, '$.clasificacion'), ?, json_extract(value, '$.unidades'), '' " +
+              "FROM json_each(?)",
+          ).bind(fecha, JSON.stringify(pedidos)),
+          env.DB.prepare(
+            "INSERT INTO procesos (nombre_proceso, unidades_hora_estandar, numero_pedido, link_procesos, etapa_ean, orden_etapa) " +
+              "SELECT json_extract(value, '$.nombre'), json_extract(value, '$.estandar'), " +
+              "json_extract(value, '$.pedido'), json_extract(value, '$.link'), '', 0 " +
+              "FROM json_each(?)",
+          ).bind(JSON.stringify(procesos)),
+          env.DB.prepare(
+            "INSERT INTO validacion_eanes (numero_pedido, ean_producto, sublinea, unidades_totales, sin_limite, actualizado_en) " +
+              "SELECT json_extract(value, '$.pedido'), '0', json_extract(value, '$.sublinea'), " +
+              "json_extract(value, '$.unidades'), 0, ? FROM json_each(?)",
+          ).bind(ahora, JSON.stringify(eanes)),
+        ];
+        try {
+          await env.DB.batch(lote);
+          respuesta = {
+            success: true,
+            creados: ok.length,
+            fecha,
+            pedidos: ok.map((f) => ({
+              linea: f.linea,
+              pedido: f.pedido,
+              unidades: f.datos.unidades,
+              cliente: f.datos.cliente.nombre,
+            })),
+          };
+        } catch (errLote) {
+          const guarda = await env.DB.prepare(
+            "SELECT CASE WHEN " + condicion + " THEN 1 ELSE 0 END AS si",
+          )
+            .bind(...binds)
+            .first();
+          if (!guarda || guarda.si !== 1) throw errLote;
+          const cambio = await env.DB.prepare(
+            "SELECT CASE WHEN " +
+              guardaCatalogo.condicion +
+              " THEN 1 ELSE 0 END AS si",
+          )
+            .bind(...guardaCatalogo.binds)
+            .first();
+          if (cambio && cambio.si === 1) throw new Error(MSG_CATALOGO_CAMBIO);
+          // Otro tomó uno de los números entre la lectura y el batch: se
+          // vuelve a numerar.
+          if (intento === 3)
+            throw new Error(
+              "Otros pedidos se crearon al mismo tiempo y ocuparon los números. Intenta de nuevo.",
+            );
+        }
+      }
+
+      await _confirmarIdempotencia(env, huella, respuesta);
+      return respuesta;
+    } catch (err) {
+      await _liberarIdempotencia(env, huella);
+      throw err;
+    }
   },
 };

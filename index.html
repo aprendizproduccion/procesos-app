@@ -595,6 +595,26 @@
       #cargaEanPlVista tr.pl-carga-igual td {
         color: var(--gv-texto-suave);
       }
+      #cargaPedidosPlVista tr.pl-carga-error td {
+        background: #fee2e2;
+        color: #991b1b;
+      }
+      #cargaPedidosPlVista tr.pl-carga-aviso td {
+        background: #fef3c7;
+      }
+      #cargaPedidosPlVista td {
+        vertical-align: top;
+      }
+      #cargaProcesosPlVista tr.pl-carga-error td {
+        background: #fee2e2;
+        color: #991b1b;
+      }
+      #cargaProcesosPlVista tr.pl-carga-igual td {
+        color: var(--gv-texto-suave);
+      }
+      #cargaProcesosPlVista td {
+        vertical-align: top;
+      }
 
       /* ===== Planeación en escritorio (portátil y PC) =====
          _abrirVistaPlaneacion pone body.pl-escritorio y volverAlDashboard /
@@ -723,10 +743,14 @@
           max-height: 100%;
           overflow-y: auto;
         }
-        body.pl-escritorio #modalCargaEanPl .modal-box {
+        body.pl-escritorio #modalCargaEanPl .modal-box,
+        body.pl-escritorio #modalCargaPedidosPl .modal-box,
+        body.pl-escritorio #modalCargaProcesosPl .modal-box {
           max-width: 960px !important;
         }
-        body.pl-escritorio #cargaEanPlVista {
+        body.pl-escritorio #cargaEanPlVista,
+        body.pl-escritorio #cargaPedidosPlVista,
+        body.pl-escritorio #cargaProcesosPlVista {
           max-height: 50vh !important;
         }
       }
@@ -2205,6 +2229,14 @@
           >
             + Crear pedido
           </button>
+          <button
+            type="button"
+            class="btn-submit btn-gv-contorno"
+            style="margin-bottom: 14px"
+            onclick="abrirCargaPedidosPl()"
+          >
+            Pegar pedidos desde Excel
+          </button>
           <input
             id="plPedidoBuscar"
             placeholder="Buscar por pedido o cliente..."
@@ -2396,13 +2428,9 @@
                 autocomplete="off"
                 placeholder="Ej: Inventario bodega 3"
               />
-              <label class="cp-casilla">
-                <input id="cpSinLimite" type="checkbox" />
-                Marcar como sin límite
-              </label>
               <p class="hint" style="margin-top: 0">
-                Crea el EAN 0 sin tope de unidades, para registrar trabajo sin
-                unidades estimadas.
+                Nace con el EAN 0 sin límite de unidades, para registrar trabajo
+                sin unidades estimadas.
               </p>
             </div>
             <label for="cpCliente">Cliente</label>
@@ -2794,6 +2822,15 @@
             onclick="abrirProcesoPl(null)"
           >
             + Nuevo proceso
+          </button>
+          <button
+            type="button"
+            id="btnPlCargarProcesos"
+            class="btn-submit btn-gv-contorno"
+            style="margin-bottom: 14px"
+            onclick="abrirCargaProcesosPl()"
+          >
+            Pegar procesos desde Excel
           </button>
           <button
             type="button"
@@ -3560,6 +3597,105 @@
             type="button"
             id="btnGuardarCargaEanPl"
             onclick="guardarCargaEanPl()"
+          >
+            Guardar
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Carga masiva de pedidos (corte, 01-12). -->
+    <div id="modalCargaPedidosPl" class="modal-overlay">
+      <div
+        class="modal-box"
+        style="max-width: 640px; max-height: 100%; overflow-y: auto"
+      >
+        <h3>Pegar pedidos desde Excel</h3>
+        <p class="hint" style="margin-top: 0" id="cargaPedidosPlNota"></p>
+        <textarea
+          id="cargaPedidosPlTexto"
+          rows="7"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="Pega aquí las filas copiadas de Excel"
+        ></textarea>
+        <div id="cargaPedidosPlAlerta"></div>
+        <div
+          id="cargaPedidosPlVista"
+          style="max-height: 40vh; overflow: auto"
+        ></div>
+        <div class="row2" style="margin-top: 8px">
+          <button
+            type="button"
+            class="btn-gv-contorno"
+            onclick="cerrarCargaPedidosPl()"
+          >
+            Cerrar
+          </button>
+          <button
+            type="button"
+            id="btnRevisarCargaPedidosPl"
+            class="btn-gv-contorno"
+            onclick="revisarCargaPedidosPl()"
+          >
+            Revisar
+          </button>
+          <button
+            type="button"
+            id="btnGuardarCargaPedidosPl"
+            onclick="guardarCargaPedidosPl()"
+          >
+            Guardar
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Catálogo de procesos: pegar desde Excel (P3, 01-12). -->
+    <div id="modalCargaProcesosPl" class="modal-overlay">
+      <div
+        class="modal-box"
+        style="max-width: 640px; max-height: 100%; overflow-y: auto"
+      >
+        <h3>Pegar procesos desde Excel</h3>
+        <p class="hint" style="margin-top: 0">
+          Copia de Excel las columnas Nombre, Estándar y Link (el link puede
+          faltar), en ese orden o con su encabezado. Solo se agregan procesos
+          nuevos: si uno ya está igual en el catálogo se omite, y si está
+          distinto se cambia con Editar. Máximo 300 filas.
+        </p>
+        <textarea
+          id="cargaProcesosPlTexto"
+          rows="7"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="Pega aquí las filas copiadas de Excel"
+        ></textarea>
+        <div id="cargaProcesosPlAlerta"></div>
+        <div
+          id="cargaProcesosPlVista"
+          style="max-height: 40vh; overflow: auto"
+        ></div>
+        <div class="row2" style="margin-top: 8px">
+          <button
+            type="button"
+            class="btn-gv-contorno"
+            onclick="cerrarCargaProcesosPl()"
+          >
+            Cerrar
+          </button>
+          <button
+            type="button"
+            id="btnRevisarCargaProcesosPl"
+            class="btn-gv-contorno"
+            onclick="revisarCargaProcesosPl()"
+          >
+            Revisar
+          </button>
+          <button
+            type="button"
+            id="btnGuardarCargaProcesosPl"
+            onclick="guardarCargaProcesosPl()"
           >
             Guardar
           </button>
@@ -8469,7 +8605,26 @@
           notas.push(
             "EAN 0: 0 unidades para inducciones o explicaciones; más de 0 si es un producto sin código.",
           );
+        const cero = _ean0AutomaticoPl();
+        if (
+          !e &&
+          cero &&
+          document.getElementById("eanPlCodigo").value.trim() !== "0"
+        )
+          notas.push(
+            "Al guardar se quita el EAN 0 con el que nació el pedido (" +
+              _fmtUnidades(cero.totales) +
+              " unidades, sin registros), para no contar dos veces sus unidades.",
+          );
         document.getElementById("eanPlNota").textContent = notas.join(" ");
+      }
+
+      // EAN 0 con el que nace un pedido (01-12): la única fila, con tope y sin
+      // registros. El Worker lo quita al recibir el primer EAN real.
+      function _ean0AutomaticoPl() {
+        if (!plEanes || plEanes.eanes.length !== 1) return null;
+        const e = plEanes.eanes[0];
+        return e.ean === "0" && !e.sinLimite && !e.registros ? e : null;
       }
 
       function abrirEanPl(indice) {
@@ -8599,8 +8754,13 @@
             : res.efecto === "reabre"
               ? " El pedido quedó abierto de nuevo."
               : "";
+        const cero = res.quitoEan0
+          ? " Se quitó el EAN 0 con el que nació el pedido (" +
+            _fmtUnidades(res.quitoEan0) +
+            " unidades)."
+          : "";
         document.getElementById("plEanesResultado").innerHTML =
-          `<div class="msg ok">${escapeHtml(texto + efecto)}</div>`;
+          `<div class="msg ok">${escapeHtml(texto + cero + efecto)}</div>`;
       }
 
       // Eliminar y Corregir: primero se simula (validaciones y efecto en el
@@ -8922,6 +9082,10 @@
           avisos.push(
             '<div class="msg ok">Todos los EAN ya están en el pedido: no hay nada que guardar.</div>',
           );
+        if (k.quitaEan0)
+          avisos.push(
+            `<div class="msg warn">${escapeHtml("Al guardar se quita el EAN 0 con el que nació el pedido (" + _fmtUnidades(k.quitaEan0) + " unidades, sin registros), para no contar dos veces sus unidades.")}</div>`,
+          );
         if (k.alertaSuma)
           avisos.push(
             `<div class="msg warn">${escapeHtml("Después de la carga: " + k.alertaSuma)}</div>`,
@@ -9030,6 +9194,256 @@
       document
         .getElementById("cargaEanPlTexto")
         .addEventListener("input", _botonesCargaEanPl);
+
+      // ---- Pedidos: carga masiva desde Excel (corte, 01-12) ----
+      // El Worker lee el texto, valida cada fila con las reglas de Crear
+      // pedido y da el número de cada uno (cargarPedidos). Guardar es todo o
+      // nada, solo con una revisión sin errores del mismo texto, y el
+      // idEnvio evita crear dos veces si se reintenta tras un error de red.
+      let plCargaPed = null; // última revisión (soloSimular)
+      let plCargaPedTexto = "";
+      let plCargaPedEnCurso = false;
+      let plCargaPedIdEnvio = "";
+
+      function abrirCargaPedidosPl() {
+        plCargaPed = null;
+        plCargaPedTexto = "";
+        plCargaPedIdEnvio =
+          window.crypto && crypto.randomUUID
+            ? crypto.randomUUID()
+            : Date.now() + "-" + Math.random().toString(36).slice(2);
+        document.getElementById("cargaPedidosPlNota").textContent =
+          "Copia de Excel una fila por pedido con las columnas Unidades, Cliente, Sublínea, Evento, Clasificación y Procesos, en ese orden o con su encabezado. " +
+          'Si un pedido tiene varias sublíneas o procesos, sepáralos con ";" en la misma celda. ' +
+          "El número lo da el sistema y cada pedido nace con su EAN 0 por las unidades. " +
+          "Máximo 100 pedidos. Los pedidos por etapas y las actividades internas se crean con el formulario." +
+          (plEdicionPedidos
+            ? ""
+            : " Hasta el corte puedes revisar la carga, pero no guardarla.");
+        document.getElementById("cargaPedidosPlTexto").value = "";
+        document.getElementById("cargaPedidosPlAlerta").innerHTML = "";
+        document.getElementById("cargaPedidosPlVista").innerHTML = "";
+        _botonesCargaPedidosPl();
+        document.getElementById("modalCargaPedidosPl").classList.add("visible");
+        document.getElementById("cargaPedidosPlTexto").focus();
+      }
+
+      function cerrarCargaPedidosPl() {
+        plCargaPed = null;
+        document
+          .getElementById("modalCargaPedidosPl")
+          .classList.remove("visible");
+      }
+
+      function _cargaPedidosAbiertaPl() {
+        return document
+          .getElementById("modalCargaPedidosPl")
+          .classList.contains("visible");
+      }
+
+      function _botonesCargaPedidosPl() {
+        const texto = document.getElementById("cargaPedidosPlTexto").value;
+        document.getElementById("btnRevisarCargaPedidosPl").disabled =
+          plCargaPedEnCurso || !texto.trim();
+        document.getElementById("btnGuardarCargaPedidosPl").disabled =
+          plCargaPedEnCurso ||
+          !plCargaPed ||
+          !plCargaPed.guardable ||
+          !plCargaPed.edicionHabilitada ||
+          texto !== plCargaPedTexto;
+      }
+
+      function revisarCargaPedidosPl() {
+        if (plCargaPedEnCurso) return;
+        const texto = document.getElementById("cargaPedidosPlTexto").value;
+        if (!texto.trim()) return;
+        const alerta = document.getElementById("cargaPedidosPlAlerta");
+        const vista = document.getElementById("cargaPedidosPlVista");
+        plCargaPed = null;
+        plCargaPedEnCurso = true;
+        _botonesCargaPedidosPl();
+        alerta.innerHTML = '<p class="hint">Revisando...</p>';
+        vista.innerHTML = "";
+        llamarAPI("cargarPedidos", { texto, soloSimular: true })
+          .then(function (res) {
+            plCargaPedEnCurso = false;
+            _botonesCargaPedidosPl();
+            if (res.sesionVencida || !_cargaPedidosAbiertaPl()) return;
+            if (!res.success) {
+              alerta.innerHTML = `<div class="msg err">${escapeHtml(res.message)}</div>`;
+              return;
+            }
+            plCargaPed = res;
+            plCargaPedTexto = texto;
+            alerta.innerHTML = "";
+            _pintarCargaPedidosPl();
+            _botonesCargaPedidosPl();
+          })
+          .catch(function (err) {
+            plCargaPedEnCurso = false;
+            _botonesCargaPedidosPl();
+            alerta.innerHTML = `<div class="msg err">${escapeHtml("Error de conexión: " + err.message)}</div>`;
+          });
+      }
+
+      // Primero las filas con error y luego las demás, en el orden pegado.
+      function _pintarCargaPedidosPl() {
+        const r = plCargaPed;
+        const k = r.resumen;
+        const partes = [];
+        if (k.pedidos)
+          partes.push(
+            (k.pedidos === 1 ? "1 pedido" : k.pedidos + " pedidos") +
+              " (" +
+              _fmtUnidades(k.unidades) +
+              " unidades)",
+          );
+        if (k.errores)
+          partes.push(
+            k.errores === 1
+              ? "1 fila con error"
+              : k.errores + " filas con error",
+          );
+        const avisos = [];
+        if (k.errores)
+          avisos.push(
+            `<div class="msg err">${escapeHtml("Corrige en Excel las filas con error y vuelve a pegar: la carga se guarda completa o no se guarda.")}</div>`,
+          );
+        else if (!k.pedidos)
+          avisos.push(
+            '<div class="msg warn">No hay pedidos en lo que pegaste.</div>',
+          );
+        if (k.avisos)
+          avisos.push(
+            `<div class="msg warn">${escapeHtml(
+              (k.avisos === 1
+                ? "1 fila es igual"
+                : k.avisos + " filas son iguales") +
+                " a otra de la carga: se crea un pedido por cada fila. Si fue un pegado doble, quítala en Excel.",
+            )}</div>`,
+          );
+        if (k.pedidos && !k.errores)
+          avisos.push(
+            '<p class="hint">Los números son los que tendrían ahora: si otro pedido toma uno antes de guardar, el sistema da el siguiente.</p>',
+          );
+        const filas = r.filas
+          .slice()
+          .sort(
+            (a, b) =>
+              (a.estado === "error" ? 0 : 1) - (b.estado === "error" ? 0 : 1) ||
+              a.linea - b.linea,
+          );
+        document.getElementById("cargaPedidosPlVista").innerHTML =
+          `<p class="hint" style="margin: 10px 0 0">${escapeHtml(
+            (k.filas === 1 ? "1 fila: " : k.filas + " filas: ") +
+              (partes.join(", ") || "nada que cargar") +
+              ".",
+          )}</p>` +
+          avisos.join("") +
+          "<table><thead><tr><th>Línea</th><th>Número</th><th>Unidades</th>" +
+          "<th>Cliente</th><th>Sublíneas</th><th>Evento · Clasificación</th>" +
+          "<th>Procesos</th><th>Resultado</th></tr></thead><tbody>" +
+          filas
+            .map(
+              (f) =>
+                `<tr class="pl-carga-${f.estado === "error" ? "error" : f.aviso ? "aviso" : "ok"}">` +
+                `<td>${f.linea}</td>` +
+                `<td style="white-space:nowrap">${escapeHtml(f.pedido || "—")}</td>` +
+                `<td>${typeof f.unidades === "number" ? _fmtUnidades(f.unidades) : escapeHtml(f.unidades)}</td>` +
+                `<td>${escapeHtml(f.cliente)}</td>` +
+                `<td>${escapeHtml(f.sublineas.join(", "))}</td>` +
+                `<td>${escapeHtml([f.evento, f.clasificacion].filter(Boolean).join(" · "))}</td>` +
+                `<td>${escapeHtml(f.procesos.join(" · "))}</td>` +
+                `<td>${escapeHtml(f.mensaje || f.aviso || "Nuevo")}</td></tr>`,
+            )
+            .join("") +
+          "</tbody></table>";
+      }
+
+      function guardarCargaPedidosPl() {
+        const texto = document.getElementById("cargaPedidosPlTexto").value;
+        if (
+          plCargaPedEnCurso ||
+          !plCargaPed ||
+          !plCargaPed.guardable ||
+          !plCargaPed.edicionHabilitada ||
+          texto !== plCargaPedTexto
+        )
+          return;
+        const k = plCargaPed.resumen;
+        pedirConfirmarPl(
+          "Crear pedidos",
+          "Se crearán " +
+            (k.pedidos === 1 ? "1 pedido" : k.pedidos + " pedidos") +
+            " (" +
+            _fmtUnidades(k.unidades) +
+            " unidades), cada uno con su EAN 0 por sus unidades." +
+            "\n\nLos números no se pueden cambiar después: si hay un error, se elimina el pedido y se crea de nuevo.",
+          "Crear",
+          false,
+          function () {
+            _enviarCargaPedidosPl(texto);
+          },
+        );
+      }
+
+      function _enviarCargaPedidosPl(texto) {
+        const alerta = document.getElementById("cargaPedidosPlAlerta");
+        plCargaPedEnCurso = true;
+        _botonesCargaPedidosPl();
+        alerta.innerHTML = '<p class="hint">Creando pedidos...</p>';
+        llamarAPI("cargarPedidos", { idEnvio: plCargaPedIdEnvio, texto })
+          .then(function (res) {
+            plCargaPedEnCurso = false;
+            _botonesCargaPedidosPl();
+            if (res.sesionVencida) return;
+            if (!res.success) {
+              alerta.innerHTML = `<div class="msg err">${escapeHtml(res.message)}</div>`;
+              return;
+            }
+            alerta.innerHTML = "";
+            cerrarCargaPedidosPl();
+            const lista = res.pedidos
+              .slice(0, 30)
+              .map(
+                (p) =>
+                  "Línea " +
+                  p.linea +
+                  ": " +
+                  p.pedido +
+                  " (" +
+                  _fmtUnidades(p.unidades) +
+                  ", " +
+                  p.cliente +
+                  ")",
+              )
+              .join("\n");
+            mostrarModalAviso(
+              (res.creados === 1
+                ? "1 pedido creado"
+                : res.creados + " pedidos creados") +
+                ", cada uno con su EAN 0:\n\n" +
+                lista +
+                (res.pedidos.length > 30
+                  ? "\n… y " + (res.pedidos.length - 30) + " más."
+                  : ""),
+              "Pedidos creados",
+            );
+            _recargarPedidosPl();
+          })
+          .catch(function (err) {
+            // Sin respuesta no se sabe si se creó: el mismo idEnvio y el
+            // mismo texto hacen que un reintento devuelva lo ya creado.
+            plCargaPedEnCurso = false;
+            _botonesCargaPedidosPl();
+            alerta.innerHTML = `<div class="msg err">${escapeHtml("Error de conexión: " + err.message + ". Puedes volver a guardar: no se duplicará.")}</div>`;
+          });
+      }
+
+      // Cambiar el texto invalida la revisión: hay que volver a revisar.
+      document
+        .getElementById("cargaPedidosPlTexto")
+        .addEventListener("input", _botonesCargaPedidosPl);
 
       // ---- Confirmación genérica de Planeación ----
       let plAlConfirmar = null;
@@ -9176,7 +9590,6 @@
           "cpProceso",
           "cpFecha",
         ].forEach((id) => (document.getElementById(id).value = ""));
-        document.getElementById("cpSinLimite").checked = false;
         document.getElementById("cpResultado").innerHTML = "";
         document.getElementById("btnCrearPedido").disabled = true;
         _pintarTipoCp();
@@ -9730,7 +10143,6 @@
           datos.tipo = interna ? "interna" : etapas ? "etapas" : "pedido";
           if (interna) {
             datos.nombre = document.getElementById("cpNombre").value.trim();
-            datos.sinLimite = document.getElementById("cpSinLimite").checked;
             if (!datos.nombre)
               return { error: "Escribe el nombre de la actividad." };
           } else {
@@ -9795,7 +10207,7 @@
         const interna = d.tipo === "interna";
         const texto =
           (interna
-            ? "Actividad: " + d.nombre + (d.sinLimite ? " (sin límite)" : "")
+            ? "Actividad: " + d.nombre + " (EAN 0 sin límite)"
             : "Número: " +
               document.getElementById("cpNumero").textContent +
               " (" +
@@ -9819,6 +10231,11 @@
                 .filter((p) => p.cuenta)
                 .map((p, i) => i + 1 + ". " + p.nombre)
                 .join(" · ")
+            : "") +
+          (d.tipo === "pedido"
+            ? "\nNace con su EAN 0 por " +
+              d.unidades +
+              " unidades: si el pedido lleva EAN reales, al cargarlos se quita solo."
             : "") +
           "\n\nEl número no se puede cambiar después: si hay un error, se elimina y se crea de nuevo.";
         pedirConfirmarPl(
@@ -9864,7 +10281,12 @@
                     datos.unidades +
                     " unidades."
                   : "") +
-                (res.sinLimite ? "\nTiene el EAN 0 sin límite." : ""),
+                (res.sinLimite ? "\nTiene el EAN 0 sin límite." : "") +
+                (res.ean0Unidades
+                  ? "\nTiene el EAN 0 por " +
+                    _fmtUnidades(res.ean0Unidades) +
+                    " unidades: el registro no pide EAN. Si el pedido lleva EAN reales, al cargarlos se quita solo."
+                  : ""),
               datos.tipo === "interna" ? "Actividad creada" : "Pedido creado",
             );
             volverAPedidosPlaneacion();
@@ -12023,6 +12445,9 @@
         const nuevo = document.getElementById("btnPlProcesoNuevo");
         nuevo.style.display = fuera ? "none" : "";
         nuevo.disabled = plProcesosEnCurso;
+        const cargar = document.getElementById("btnPlCargarProcesos");
+        cargar.style.display = fuera ? "none" : "";
+        cargar.disabled = plProcesosEnCurso;
         const alinear = document.getElementById("btnPlProcesosAlinear");
         alinear.style.display = fuera ? "none" : "";
         alinear.disabled = plProcesosEnCurso;
@@ -12117,6 +12542,197 @@
         document.getElementById("plProcesosMensaje").innerHTML =
           `<div class="msg ${clase}">${escapeHtml(texto)}</div>`;
       }
+
+      // ---- Catálogo: pegar procesos desde Excel (P3, 01-12) ----
+      // El Worker revisa cada fila con las reglas de crear (cargarProcesos).
+      // Guardar es todo o nada y solo con una revisión sin errores del mismo
+      // texto. Funciona antes del corte, como el resto del catálogo.
+      let plCargaProc = null;
+      let plCargaProcTexto = "";
+      let plCargaProcEnCurso = false;
+
+      function abrirCargaProcesosPl() {
+        plCargaProc = null;
+        plCargaProcTexto = "";
+        document.getElementById("cargaProcesosPlTexto").value = "";
+        document.getElementById("cargaProcesosPlAlerta").innerHTML = "";
+        document.getElementById("cargaProcesosPlVista").innerHTML = "";
+        _botonesCargaProcesosPl();
+        document
+          .getElementById("modalCargaProcesosPl")
+          .classList.add("visible");
+        document.getElementById("cargaProcesosPlTexto").focus();
+      }
+
+      function cerrarCargaProcesosPl() {
+        plCargaProc = null;
+        document
+          .getElementById("modalCargaProcesosPl")
+          .classList.remove("visible");
+      }
+
+      function _botonesCargaProcesosPl() {
+        const texto = document.getElementById("cargaProcesosPlTexto").value;
+        document.getElementById("btnRevisarCargaProcesosPl").disabled =
+          plCargaProcEnCurso || !texto.trim();
+        document.getElementById("btnGuardarCargaProcesosPl").disabled =
+          plCargaProcEnCurso ||
+          !plCargaProc ||
+          !plCargaProc.guardable ||
+          texto !== plCargaProcTexto;
+      }
+
+      function revisarCargaProcesosPl() {
+        if (plCargaProcEnCurso) return;
+        const texto = document.getElementById("cargaProcesosPlTexto").value;
+        if (!texto.trim()) return;
+        const alerta = document.getElementById("cargaProcesosPlAlerta");
+        const vista = document.getElementById("cargaProcesosPlVista");
+        plCargaProc = null;
+        plCargaProcEnCurso = true;
+        _botonesCargaProcesosPl();
+        alerta.innerHTML = '<p class="hint">Revisando...</p>';
+        vista.innerHTML = "";
+        llamarAPI("cargarProcesos", { texto, soloSimular: true })
+          .then(function (res) {
+            plCargaProcEnCurso = false;
+            _botonesCargaProcesosPl();
+            if (
+              res.sesionVencida ||
+              !document
+                .getElementById("modalCargaProcesosPl")
+                .classList.contains("visible")
+            )
+              return;
+            if (!res.success) {
+              alerta.innerHTML = `<div class="msg err">${escapeHtml(res.message)}</div>`;
+              return;
+            }
+            plCargaProc = res;
+            plCargaProcTexto = texto;
+            alerta.innerHTML = "";
+            _pintarCargaProcesosPl();
+            _botonesCargaProcesosPl();
+          })
+          .catch(function (err) {
+            plCargaProcEnCurso = false;
+            _botonesCargaProcesosPl();
+            alerta.innerHTML = `<div class="msg err">${escapeHtml("Error de conexión: " + err.message)}</div>`;
+          });
+      }
+
+      // Primero los errores, luego los nuevos y al final los que ya estaban.
+      function _pintarCargaProcesosPl() {
+        const r = plCargaProc;
+        const k = r.resumen;
+        const partes = [];
+        if (k.nuevos)
+          partes.push(
+            k.nuevos === 1 ? "1 proceso nuevo" : k.nuevos + " procesos nuevos",
+          );
+        if (k.iguales)
+          partes.push(
+            k.iguales === 1
+              ? "1 ya estaba igual y se omite"
+              : k.iguales + " ya estaban iguales y se omiten",
+          );
+        if (k.errores)
+          partes.push(
+            k.errores === 1
+              ? "1 fila con error"
+              : k.errores + " filas con error",
+          );
+        const avisos = [];
+        if (k.errores)
+          avisos.push(
+            `<div class="msg err">${escapeHtml("Corrige en Excel las filas con error y vuelve a pegar: la carga se guarda completa o no se guarda.")}</div>`,
+          );
+        else if (!k.nuevos)
+          avisos.push(
+            '<div class="msg ok">Todos los procesos ya están en el catálogo: no hay nada que guardar.</div>',
+          );
+        const orden = { error: 0, nuevo: 1, igual: 2 };
+        const etiqueta = { error: "Error", nuevo: "Nuevo", igual: "Ya está" };
+        const filas = r.filas
+          .slice()
+          .sort(
+            (a, b) => orden[a.estado] - orden[b.estado] || a.linea - b.linea,
+          );
+        document.getElementById("cargaProcesosPlVista").innerHTML =
+          `<p class="hint" style="margin: 10px 0 0">${escapeHtml(
+            (k.filas === 1 ? "1 fila: " : k.filas + " filas: ") +
+              (partes.join(", ") || "nada que cargar") +
+              ".",
+          )}</p>` +
+          avisos.join("") +
+          "<table><thead><tr><th>Línea</th><th>Nombre</th><th>Estándar</th>" +
+          "<th>Link</th><th>Resultado</th></tr></thead><tbody>" +
+          filas
+            .map(
+              (f) =>
+                `<tr class="pl-carga-${f.estado}"><td>${f.linea}</td>` +
+                `<td>${escapeHtml(f.nombre)}</td>` +
+                `<td>${escapeHtml(String(f.estandar))}</td>` +
+                `<td style="word-break:break-all">${escapeHtml(f.link || "—")}</td>` +
+                `<td>${escapeHtml(f.mensaje || etiqueta[f.estado])}</td></tr>`,
+            )
+            .join("") +
+          "</tbody></table>";
+      }
+
+      function guardarCargaProcesosPl() {
+        const texto = document.getElementById("cargaProcesosPlTexto").value;
+        if (
+          plCargaProcEnCurso ||
+          !plCargaProc ||
+          !plCargaProc.guardable ||
+          texto !== plCargaProcTexto
+        )
+          return;
+        const alerta = document.getElementById("cargaProcesosPlAlerta");
+        plCargaProcEnCurso = true;
+        _botonesCargaProcesosPl();
+        alerta.innerHTML = '<p class="hint">Guardando...</p>';
+        llamarAPI("cargarProcesos", { texto })
+          .then(function (res) {
+            plCargaProcEnCurso = false;
+            _botonesCargaProcesosPl();
+            if (res.sesionVencida) return;
+            if (!res.success) {
+              alerta.innerHTML = `<div class="msg err">${escapeHtml(res.message)}</div>`;
+              return;
+            }
+            alerta.innerHTML = "";
+            cerrarCargaProcesosPl();
+            _mensajeProcesosPl(
+              "ok",
+              res.sinCambios
+                ? "Sin cambios: todos los procesos ya estaban en el catálogo."
+                : (res.agregados === 1
+                    ? "1 proceso agregado al catálogo"
+                    : res.agregados + " procesos agregados al catálogo") +
+                    (res.omitidos
+                      ? " (" +
+                        res.omitidos +
+                        (res.omitidos === 1
+                          ? " ya estaba y se omitió)"
+                          : " ya estaban y se omitieron)")
+                      : "") +
+                    ".",
+            );
+            _recargarProcesosPl();
+          })
+          .catch(function (err) {
+            // Un reintento encuentra lo ya creado como "Ya está": no duplica.
+            plCargaProcEnCurso = false;
+            _botonesCargaProcesosPl();
+            alerta.innerHTML = `<div class="msg err">${escapeHtml("Error de conexión: " + err.message + ". Vuelve a revisar y guardar: lo que ya se creó se omite.")}</div>`;
+          });
+      }
+
+      document
+        .getElementById("cargaProcesosPlTexto")
+        .addEventListener("input", _botonesCargaProcesosPl);
 
       // Acciones de las tarjetas y en bloque. textoOk recibe la respuesta.
       function _enviarProcesosPl(datos, textoOk) {

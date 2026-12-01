@@ -39,6 +39,7 @@ const PERMISOS_POR_ACCION = {
   eliminarEan: ["planeacion"],
   corregirEan: ["planeacion"],
   cargarEanes: ["planeacion"],
+  cargarPedidos: ["planeacion"],
   obtenerUsuariosPlaneacion: ["planeacion"],
   cambiarRolOperario: ["planeacion"],
   guardarRolPersona: ["planeacion"],
@@ -51,6 +52,7 @@ const PERMISOS_POR_ACCION = {
   obtenerProcesosPlaneacion: ["planeacion"],
   guardarProceso: ["planeacion"],
   alinearProcesosPedidos: ["planeacion"],
+  cargarProcesos: ["planeacion"],
 };
 
 const manejador = {
