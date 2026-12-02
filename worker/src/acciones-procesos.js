@@ -33,6 +33,14 @@
 // recalcularEstandarRegistros las iguala al estándar actual del pedido, con
 // confirmación. Después del corte, editar el estándar en el catálogo devuelve
 // las combinaciones que quedaron desfasadas para preguntar ahí mismo.
+//
+// M (02-12): mover registros a otro proceso del mismo pedido. Cuando el
+// proceso se renombró en la hoja (o se eligió el equivocado), los registros
+// quedan con un nombre que ya no está en su pedido o con el proceso que no
+// era. obtenerEstandaresDesfasados devuelve también los que tienen un proceso
+// fuera de su pedido, obtenerProcesosRegistrosPedido da los procesos y los
+// registros de un pedido, y moverRegistrosProceso los pasa al proceso
+// destino con su nombre y su estándar.
 
 import {
   _normalizarPedido,
@@ -881,6 +889,383 @@ async function _trasRecalculo(env, ctx, plan, cambiados) {
   return { seguimiento, hojaAlMomento };
 }
 
+// ---- M: registros con un proceso que ya no está en su pedido ----
+
+// Grupos de registros (pedido + lower(proceso)) sin fila en `procesos` para
+// su pedido. Devuelve las combinaciones de pedidos que tienen procesos (con
+// los procesos del pedido como destinos) y aparte la cuenta de los que son de
+// pedidos sin procesos (ya no existen: no hay a dónde moverlos).
+async function _registrosFueraDelPedido(env) {
+  const { results } = await env.DB.prepare(
+    "SELECT g.pedido, g.proceso, g.std, g.n, g.anulados, g.desde, g.hasta, g.u, g.t, g.lp FROM " +
+      "(SELECT numero_pedido AS pedido, MIN(proceso) AS proceso, lower(proceso) AS lp, " +
+      "unidades_hora_estandar AS std, COUNT(*) AS n, SUM(anulado) AS anulados, " +
+      "MIN(fecha) AS desde, MAX(fecha) AS hasta, " +
+      "SUM(CASE WHEN anulado = 0 THEN unidades_procesadas_operario ELSE 0 END) AS u, " +
+      "SUM(CASE WHEN anulado = 0 THEN COALESCE(tiempo_total, 0) ELSE 0 END) AS t " +
+      "FROM registros GROUP BY numero_pedido, lower(proceso), unidades_hora_estandar) g " +
+      "WHERE NOT EXISTS (SELECT 1 FROM procesos p WHERE p.numero_pedido = g.pedido " +
+      "AND lower(p.nombre_proceso) = g.lp)",
+  ).all();
+  const mapa = new Map();
+  results.forEach((r) => {
+    const pedido = String(r.pedido);
+    const llave = pedido + "\u0000" + String(r.lp);
+    if (!mapa.has(llave))
+      mapa.set(llave, {
+        pedido,
+        proceso: String(r.proceso),
+        grupos: [],
+      });
+    mapa.get(llave).grupos.push(r);
+  });
+  const pedidos = [...new Set([...mapa.values()].map((c) => c.pedido))];
+  const destinos = await _procesosDePedidos(env, pedidos);
+  const cerrados = await _pedidosCerrados(env, pedidos);
+  const combinaciones = [];
+  const sinPedido = { combinaciones: 0, registros: 0, pedidos: new Set() };
+  for (const c of mapa.values()) {
+    const resumen = _resumenGrupos(c.grupos);
+    const lista = destinos.get(c.pedido) || [];
+    if (!lista.length) {
+      sinPedido.combinaciones++;
+      sinPedido.registros += resumen.registros;
+      sinPedido.pedidos.add(c.pedido);
+      continue;
+    }
+    combinaciones.push({
+      pedido: c.pedido,
+      proceso: c.proceso,
+      ...resumen,
+      pedidoCerrado: cerrados.has(c.pedido),
+      destinos: lista,
+    });
+  }
+  combinaciones.sort(
+    (a, b) =>
+      b.hasta.localeCompare(a.hasta) ||
+      a.pedido.localeCompare(b.pedido, "es") ||
+      a.proceso.localeCompare(b.proceso, "es"),
+  );
+  return {
+    combinaciones,
+    sinPedido: {
+      combinaciones: sinPedido.combinaciones,
+      registros: sinPedido.registros,
+      pedidos: sinPedido.pedidos.size,
+    },
+  };
+}
+
+// Resumen de los grupos (uno por estándar) de una combinación: registros,
+// anulados, fechas, estándares y eficiencia actual de los activos.
+function _resumenGrupos(grupos) {
+  let registros = 0;
+  let anulados = 0;
+  let desde = "";
+  let hasta = "";
+  let unidadesAntes = 0;
+  let esperadoAntes = 0;
+  let unidades = 0;
+  let tiempo = 0;
+  const viejos = [];
+  grupos.forEach((r) => {
+    const std = Number(r.std) || 0;
+    const n = Number(r.n) || 0;
+    const u = Number(r.u) || 0;
+    const t = Number(r.t) || 0;
+    registros += n;
+    anulados += Number(r.anulados) || 0;
+    const d = String(r.desde || "");
+    const h = String(r.hasta || "");
+    if (d && (!desde || d < desde)) desde = d;
+    if (h > hasta) hasta = h;
+    viejos.push({ estandar: _redondear2(std), registros: n });
+    if (std > 0) {
+      unidadesAntes += u;
+      esperadoAntes += t * std;
+    }
+    unidades += u;
+    tiempo += t;
+  });
+  const salida = {
+    registros,
+    anulados,
+    desde,
+    hasta,
+    estandaresViejos: viejos.sort(
+      (a, b) => b.registros - a.registros || a.estandar - b.estandar,
+    ),
+    eficienciaAntes: _eficienciaGrupo(unidadesAntes, esperadoAntes),
+  };
+  // Para calcular la eficiencia con otro estándar. No sale en la respuesta.
+  Object.defineProperty(salida, "totales", { value: { unidades, tiempo } });
+  return salida;
+}
+
+// Procesos de hoy de cada pedido: [{ nombre, estandar, etapa }], por nombre.
+async function _procesosDePedidos(env, pedidos) {
+  const mapa = new Map();
+  if (!pedidos.length) return mapa;
+  const { results } = await env.DB.prepare(
+    "SELECT numero_pedido, nombre_proceso, unidades_hora_estandar, etapa_ean FROM procesos " +
+      "WHERE numero_pedido IN (SELECT value FROM json_each(?))",
+  )
+    .bind(JSON.stringify(pedidos))
+    .all();
+  results.forEach((f) => {
+    const pedido = String(f.numero_pedido);
+    if (!mapa.has(pedido)) mapa.set(pedido, []);
+    const d = {
+      nombre: String(f.nombre_proceso),
+      estandar: _redondear2(Number(f.unidades_hora_estandar) || 0),
+      etapa: String(f.etapa_ean || ""),
+    };
+    Object.defineProperty(d, "exacto", {
+      value: Number(f.unidades_hora_estandar) || 0,
+    });
+    mapa.get(pedido).push(d);
+  });
+  mapa.forEach((l) => l.sort((a, b) => a.nombre.localeCompare(b.nombre, "es")));
+  return mapa;
+}
+
+async function _pedidosCerrados(env, pedidos) {
+  const cerrados = new Set();
+  if (!pedidos.length) return cerrados;
+  const { results } = await env.DB.prepare(
+    "SELECT numero_pedido FROM seguimiento_paquetes WHERE vigente = 1 " +
+      "AND numero_pedido IN (SELECT value FROM json_each(?))",
+  )
+    .bind(JSON.stringify(pedidos))
+    .all();
+  results.forEach((s) => cerrados.add(String(s.numero_pedido)));
+  return cerrados;
+}
+
+// Valida [{ pedido, origen, destino, estandar }]. `estandar` es el del
+// destino que vio Planeación. Un proceso no puede ser origen y destino en la
+// misma solicitud (el orden cambiaría el resultado).
+function _movimientosPedidos(datos) {
+  const lista = Array.isArray(datos.movimientos) ? datos.movimientos : [];
+  if (!lista.length) throw new Error("Elige qué registros se mueven.");
+  if (lista.length > MAX_COMBINACIONES_RECALCULO)
+    throw new Error(
+      "Se mueven máximo " + MAX_COMBINACIONES_RECALCULO + " procesos a la vez.",
+    );
+  const origenes = new Set();
+  const salida = lista.map((m) => {
+    const pedido = String((m && m.pedido) || "").trim();
+    const origen = String((m && m.origen) || "").trim();
+    const destino = String((m && m.destino) || "").trim();
+    const estandar = Number(m && m.estandar);
+    if (
+      !pedido ||
+      !origen ||
+      !destino ||
+      !Number.isFinite(estandar) ||
+      estandar < 0
+    )
+      throw new Error(
+        "Falta el pedido, el proceso de origen, el de destino o el estándar.",
+      );
+    if (_minusculasSql(origen) === _minusculasSql(destino))
+      throw new Error("El proceso de destino es el mismo de origen.");
+    const llave = pedido + "\u0000" + _minusculasSql(origen);
+    if (origenes.has(llave))
+      throw new Error(
+        'El proceso "' + origen + '" del pedido ' + pedido + " está repetido.",
+      );
+    origenes.add(llave);
+    return {
+      pedido,
+      origen,
+      destino,
+      estandar: _redondear2(estandar),
+      llave,
+      llaveDestino: pedido + "\u0000" + _minusculasSql(destino),
+    };
+  });
+  salida.forEach((m) => {
+    if (origenes.has(m.llaveDestino))
+      throw new Error(
+        'El proceso "' +
+          m.destino +
+          '" del pedido ' +
+          m.pedido +
+          " no puede ser origen y destino a la vez.",
+      );
+  });
+  return salida;
+}
+
+// Plan de los movimientos ya validados contra los procesos de hoy. Lanza si
+// un destino ya no está en su pedido, si su estándar cambió o si en un pedido
+// por etapas el destino es de otra etapa que los registros.
+async function _planMovimientos(env, pedidas) {
+  const pedidos = [...new Set(pedidas.map((m) => m.pedido))];
+  const destinos = await _procesosDePedidos(env, pedidos);
+  const cerrados = await _pedidosCerrados(env, pedidos);
+  const { results: etapas } = await env.DB.prepare(
+    "SELECT DISTINCT numero_pedido FROM pedidos WHERE tipo = 'etapas' " +
+      "AND numero_pedido IN (SELECT value FROM json_each(?))",
+  )
+    .bind(JSON.stringify(pedidos))
+    .all();
+  const porEtapas = new Set(etapas.map((e) => String(e.numero_pedido)));
+  const plan = [];
+  for (const m of pedidas) {
+    const d = (destinos.get(m.pedido) || []).find(
+      (x) => _minusculasSql(x.nombre) === _minusculasSql(m.destino),
+    );
+    if (!d)
+      throw new Error(
+        'El proceso "' +
+          m.destino +
+          '" ya no está en el pedido ' +
+          m.pedido +
+          ". Recarga y vuelve a revisar.",
+      );
+    if (d.estandar !== m.estandar)
+      throw new Error(
+        'El estándar de "' +
+          d.nombre +
+          '" en el pedido ' +
+          m.pedido +
+          " cambió: ahora es " +
+          d.estandar +
+          ". Recarga y vuelve a revisar.",
+      );
+    const { results: grupos } = await env.DB.prepare(
+      "SELECT MIN(proceso) AS proceso, unidades_hora_estandar AS std, COUNT(*) AS n, " +
+        "SUM(anulado) AS anulados, MIN(fecha) AS desde, MAX(fecha) AS hasta, " +
+        "SUM(CASE WHEN anulado = 0 THEN unidades_procesadas_operario ELSE 0 END) AS u, " +
+        "SUM(CASE WHEN anulado = 0 THEN COALESCE(tiempo_total, 0) ELSE 0 END) AS t, " +
+        "GROUP_CONCAT(DISTINCT ean) AS eanes " +
+        "FROM registros WHERE numero_pedido = ? AND lower(proceso) = lower(?) " +
+        "GROUP BY unidades_hora_estandar",
+    )
+      .bind(m.pedido, m.origen)
+      .all();
+    if (!grupos.length) continue;
+    if (porEtapas.has(m.pedido)) {
+      const etapa = d.etapa || "0";
+      const eanes = new Set(
+        grupos.flatMap((g) => String(g.eanes || "").split(",")),
+      );
+      if ([...eanes].some((e) => e !== etapa))
+        throw new Error(
+          "El pedido " +
+            m.pedido +
+            ' es por etapas y "' +
+            d.nombre +
+            '" es de otra etapa: solo se mueven registros a un proceso de la misma etapa.',
+        );
+    }
+    const resumen = _resumenGrupos(grupos);
+    const mov = {
+      pedido: m.pedido,
+      origen: String(grupos[0].proceso),
+      destino: d.nombre,
+      estandar: d.estandar,
+      ...resumen,
+      eficienciaDespues: _eficienciaGrupo(
+        resumen.totales.unidades,
+        resumen.totales.tiempo * d.exacto,
+      ),
+      origenEnPedido: (destinos.get(m.pedido) || []).some(
+        (x) => _minusculasSql(x.nombre) === _minusculasSql(m.origen),
+      ),
+      pedidoCerrado: cerrados.has(m.pedido),
+    };
+    Object.defineProperty(mov, "exacto", { value: d.exacto });
+    Object.defineProperty(mov, "origenPedido", { value: m.origen });
+    plan.push(mov);
+  }
+  return plan;
+}
+
+// Un batch: por movimiento, la auditoría (con los ids que se mueven y una
+// guarda: el destino sigue en su pedido con el mismo estándar) y el UPDATE,
+// que pone el nombre y el estándar del destino y recalcula la eficiencia como
+// _aplicarRecalculo. Devuelve cuántos registros cambiaron.
+async function _aplicarMovimientos(env, sesion, plan) {
+  const guarda = JSON.stringify(
+    plan.map((m) => ({
+      pedido: m.pedido,
+      destino: m.destino,
+      estandar: m.exacto,
+    })),
+  );
+  const condicion =
+    "EXISTS(SELECT 1 FROM json_each(?) c WHERE NOT EXISTS(SELECT 1 FROM procesos p " +
+    "WHERE p.numero_pedido = json_extract(c.value, '$.pedido') " +
+    "AND p.nombre_proceso = json_extract(c.value, '$.destino') " +
+    "AND p.unidades_hora_estandar = json_extract(c.value, '$.estandar')))";
+  const ahora = _ahoraISO();
+  const lote = [];
+  plan.forEach((m) => {
+    lote.push(
+      env.DB.prepare(
+        "INSERT INTO auditoria_catalogos (tabla, llave, accion, antes, despues, cedula, nombre, hecho_en) " +
+          "SELECT 'registros', ?, 'mover_proceso', " +
+          "json_object('proceso', ?, 'registros', COUNT(*), 'ids', json_group_array(id), " +
+          "'estandares', json(?), 'eficiencia', ?), json(?), ?, ?, " +
+          "CASE WHEN " +
+          condicion +
+          " THEN NULL ELSE ? END " +
+          "FROM registros WHERE numero_pedido = ? AND lower(proceso) = lower(?)",
+      ).bind(
+        m.pedido,
+        m.origen,
+        JSON.stringify(m.estandaresViejos),
+        m.eficienciaAntes,
+        JSON.stringify({
+          proceso: m.destino,
+          estandar: m.estandar,
+          registros: m.registros,
+          eficiencia: m.eficienciaDespues,
+        }),
+        sesion.cedula,
+        sesion.nombre || "",
+        guarda,
+        ahora,
+        m.pedido,
+        m.origenPedido,
+      ),
+      env.DB.prepare(
+        "UPDATE registros SET proceso = ?1, unidades_hora_estandar = ?2, " +
+          "eficiencia = CASE WHEN ?2 * tiempo_total > 0 " +
+          "THEN ROUND((unidades_procesadas_operario / (?2 * tiempo_total)) * 100) ELSE NULL END, " +
+          "anulado_sincronizado_sheets = 0 " +
+          "WHERE numero_pedido = ?3 AND lower(proceso) = lower(?4)",
+      ).bind(m.destino, m.exacto, m.pedido, m.origenPedido),
+    );
+  });
+  let res;
+  try {
+    res = await env.DB.batch(lote);
+  } catch (err) {
+    const g = await env.DB.prepare(
+      "SELECT CASE WHEN " + condicion + " THEN 1 ELSE 0 END AS si",
+    )
+      .bind(guarda)
+      .first();
+    if (g && g.si === 1)
+      throw new Error(
+        "Un proceso de destino cambió mientras movías los registros. Recarga y vuelve a revisar.",
+      );
+    throw err;
+  }
+  return res.reduce(
+    (s, r, i) =>
+      i % 2 === 1 && r && r.meta && Number.isFinite(r.meta.changes)
+        ? s + r.meta.changes
+        : s,
+    0,
+  );
+}
+
 export const accionesProcesos = {
   // Todo lo que muestra el módulo, en solo lectura.
   async obtenerProcesosPlaneacion(datos, env) {
@@ -1554,12 +1939,60 @@ export const accionesProcesos = {
   },
   // R (01-12): combinaciones pedido + proceso con registros de otro estándar
   // que el actual del pedido. Solo lectura; recorre los registros una vez.
+  // M (02-12): también los registros con un proceso que ya no está en su
+  // pedido (fueraDelPedido), con los procesos de hoy del pedido como destinos.
   async obtenerEstandaresDesfasados(datos, env) {
     const combinaciones = await _combinacionesDesfasadas(env, null);
+    const fuera = await _registrosFueraDelPedido(env);
     return {
       success: true,
       combinaciones,
       registros: combinaciones.reduce((s, c) => s + c.registros, 0),
+      fueraDelPedido: fuera.combinaciones,
+      registrosFuera: fuera.combinaciones.reduce((s, c) => s + c.registros, 0),
+      sinPedido: fuera.sinPedido,
+    };
+  },
+
+  // M (02-12): los procesos con registros de un pedido (estén o no en el
+  // pedido) y los procesos de hoy del pedido, para mover registros a mano.
+  async obtenerProcesosRegistrosPedido(datos, env) {
+    const pedido = String(datos.pedido || "").trim();
+    if (!pedido) throw new Error("Escribe el número de pedido.");
+    const destinos =
+      (await _procesosDePedidos(env, [pedido])).get(pedido) || [];
+    if (!destinos.length)
+      throw new Error(
+        "El pedido " + pedido + " no existe o no tiene procesos.",
+      );
+    const { results } = await env.DB.prepare(
+      "SELECT MIN(proceso) AS proceso, lower(proceso) AS lp, unidades_hora_estandar AS std, " +
+        "COUNT(*) AS n, SUM(anulado) AS anulados, MIN(fecha) AS desde, MAX(fecha) AS hasta, " +
+        "SUM(CASE WHEN anulado = 0 THEN unidades_procesadas_operario ELSE 0 END) AS u, " +
+        "SUM(CASE WHEN anulado = 0 THEN COALESCE(tiempo_total, 0) ELSE 0 END) AS t " +
+        "FROM registros WHERE numero_pedido = ? GROUP BY lower(proceso), unidades_hora_estandar",
+    )
+      .bind(pedido)
+      .all();
+    const porProceso = new Map();
+    results.forEach((r) => {
+      if (!porProceso.has(r.lp)) porProceso.set(r.lp, []);
+      porProceso.get(r.lp).push(r);
+    });
+    const enPedido = new Set(destinos.map((d) => _minusculasSql(d.nombre)));
+    const origenes = [...porProceso.values()]
+      .map((grupos) => ({
+        proceso: String(grupos[0].proceso),
+        ..._resumenGrupos(grupos),
+        enPedido: enPedido.has(String(grupos[0].lp)),
+      }))
+      .sort((a, b) => a.proceso.localeCompare(b.proceso, "es"));
+    return {
+      success: true,
+      pedido,
+      origenes,
+      destinos,
+      pedidoCerrado: (await _pedidosCerrados(env, [pedido])).has(pedido),
     };
   },
 
@@ -1636,6 +2069,43 @@ export const accionesProcesos = {
 
     const cambiados = await _aplicarRecalculo(env, sesion, plan);
     const tras = await _trasRecalculo(env, ctx, plan, cambiados);
+    return {
+      success: true,
+      ...resumen,
+      registros: cambiados,
+      previstos: registros,
+      seguimiento: tras.seguimiento,
+      hojaAlMomento: tras.hojaAlMomento,
+    };
+  },
+  // M (02-12): pasa todos los registros (anulados incluidos) de un proceso de
+  // un pedido a otro proceso de hoy del mismo pedido, con su nombre y su
+  // estándar, y recalcula la eficiencia. Sin interruptor, como R.
+  // datos: { movimientos: [{ pedido, origen, destino, estandar }], soloSimular }
+  // - estandar es el del destino que vio Planeación: si cambió, error.
+  // - En un pedido por etapas, el destino tiene que ser de la etapa (EAN) de
+  //   los registros.
+  // - Un origen sin registros se omite; si ninguno tiene, sinCambios.
+  async moverRegistrosProceso(datos, env, ctx, ip, sesion) {
+    const plan = await _planMovimientos(env, _movimientosPedidos(datos));
+    if (!plan.length)
+      return { success: true, sinCambios: true, movimientos: [], registros: 0 };
+    const registros = plan.reduce((s, m) => s + m.registros, 0);
+    const resumen = {
+      movimientos: plan,
+      registros,
+      pedidos: new Set(plan.map((m) => m.pedido)).size,
+    };
+    if (datos.soloSimular === true)
+      return { success: true, soloSimular: true, ...resumen };
+
+    const cambiados = await _aplicarMovimientos(env, sesion, plan);
+    const tras = await _trasRecalculo(
+      env,
+      ctx,
+      plan.map((m) => ({ pedido: m.pedido, proceso: m.destino })),
+      cambiados,
+    );
     return {
       success: true,
       ...resumen,

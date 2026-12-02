@@ -735,7 +735,8 @@
         body.pl-escritorio #modalPersonaPl .modal-box,
         body.pl-escritorio #modalDatosPersonaPl .modal-box,
         body.pl-escritorio #modalTurnosPl .modal-box,
-        body.pl-escritorio #modalProcesoPl .modal-box {
+        body.pl-escritorio #modalProcesoPl .modal-box,
+        body.pl-escritorio #modalMoverPl .modal-box {
           max-width: 560px;
         }
         body.pl-escritorio #modalConfirmarPl .modal-box {
@@ -2820,7 +2821,7 @@
               aria-pressed="false"
               onclick="cambiarVistaPlProcesos('desfasados')"
             >
-              Registros con estándar viejo
+              Registros por corregir
               <span class="pl-conteo" id="plConteoDesfasados"></span>
             </button>
           </div>
@@ -3942,6 +3943,61 @@
             onclick="guardarProcesoPl()"
           >
             Guardar
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modalMoverPl" class="modal-overlay">
+      <div class="modal-box" style="max-height: 100%; overflow-y: auto">
+        <h3 style="margin-top: 0">Mover registros de un pedido</h3>
+        <p class="hint" style="margin-top: 0">
+          Pasa todos los registros de un proceso del pedido (anulados incluidos)
+          a otro proceso del mismo pedido, con su nombre y su estándar. Sirve
+          cuando se eligió el proceso equivocado o cuando el proceso cambió de
+          nombre.
+        </p>
+        <div id="moverPlAlerta"></div>
+        <label for="moverPlPedido">Pedido</label>
+        <div class="row2">
+          <input
+            id="moverPlPedido"
+            type="text"
+            maxlength="100"
+            autocomplete="off"
+            onkeydown="if (event.key === 'Enter') buscarPedidoMoverPl();"
+          />
+          <button
+            type="button"
+            class="btn-gv-contorno"
+            id="btnMoverPlBuscar"
+            onclick="buscarPedidoMoverPl()"
+          >
+            Buscar
+          </button>
+        </div>
+        <div id="moverPlCampos" style="display: none">
+          <label for="moverPlOrigen">Registros del proceso</label>
+          <select id="moverPlOrigen" onchange="_notaMoverPl()"></select>
+          <label for="moverPlDestino">Pasan a</label>
+          <select id="moverPlDestino" onchange="_notaMoverPl()"></select>
+          <p class="hint" style="margin-top: 4px" id="moverPlNota"></p>
+        </div>
+        <div class="row2" style="margin-top: 8px">
+          <button
+            type="button"
+            class="btn-gv-contorno"
+            onclick="cerrarMoverPl()"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            id="btnMoverPlRevisar"
+            onclick="revisarMoverPl()"
+            disabled
+          >
+            Revisar
           </button>
         </div>
       </div>
@@ -12298,7 +12354,7 @@
             ? "Cambiar el estándar, el link o el nombre de un proceso lo cambia en todos los pedidos que lo tienen; si cambias el estándar, te pregunta si recalculas los registros ya enviados. "
             : "Hasta el corte, los procesos de cada pedido siguen saliendo de la hoja Procesos: lo que cambies aquí llega a los pedidos en el corte. ") +
           'Los que ya se usan en los pedidos y faltan en el catálogo están en "En uso, fuera del catálogo". ' +
-          '"Registros con estándar viejo" muestra los registros enviados con un estándar distinto del que tiene hoy su pedido.';
+          '"Registros por corregir" muestra los registros enviados con un proceso que ya no está en su pedido o con un estándar distinto del que tiene hoy su pedido.';
         document.getElementById("plConteoCatalogo").textContent =
           "(" + res.procesos.length + ")";
         document.getElementById("plConteoFuera").textContent =
@@ -12564,7 +12620,13 @@
           .catch(function () {});
       }
 
-      // ---- Registros con estándar viejo (R, 01-12) ----
+      // ---- Registros por corregir (R, 01-12; M, 02-12) ----
+      // M: también los registros con un proceso que ya no está en su pedido
+      // (se renombró en la hoja o se quitó), que se mueven a un proceso de
+      // hoy del pedido. plDestinoElegido guarda el destino elegido en cada
+      // tarjeta (índice en fueraDelPedido → índice del destino), para que no
+      // se pierda al volver a pintar la lista.
+      let plDestinoElegido = {};
       // Un registro copia el estándar del proceso al enviarse. Si después se
       // corrige el estándar del pedido (en la hoja hasta el corte, en el
       // catálogo después), aquí sale la combinación pedido + proceso y se
@@ -12575,6 +12637,7 @@
           .then(function (res) {
             if (consulta !== plConsulta || res.sesionVencida) return;
             plDesfasados = res.success ? res : { error: res.message };
+            plDestinoElegido = {};
             _conteoDesfasadosPl();
             if (plVistaProcesos === "desfasados") renderPlProcesos();
           })
@@ -12588,21 +12651,32 @@
       function _conteoDesfasadosPl() {
         document.getElementById("plConteoDesfasados").textContent =
           plDesfasados && plDesfasados.combinaciones
-            ? "(" + plDesfasados.combinaciones.length + ")"
+            ? "(" +
+              (plDesfasados.combinaciones.length +
+                (plDesfasados.fueraDelPedido || []).length) +
+              ")"
             : "";
       }
 
+      // Primero los de proceso fuera del pedido y después los de estándar
+      // viejo: [{ tipo: "fuera" | "estandar", c, i }].
       function _plDesfasadosFiltrados() {
         if (!plDesfasados || !plDesfasados.combinaciones) return [];
         const clave = normalizarPedido(
           document.getElementById("plProcesoBuscar").value,
         );
-        return plDesfasados.combinaciones.filter(
-          (c) =>
-            !clave ||
-            normalizarPedido(c.pedido).includes(clave) ||
-            normalizarPedido(c.proceso).includes(clave),
-        );
+        const pasa = (c) =>
+          !clave ||
+          normalizarPedido(c.pedido).includes(clave) ||
+          normalizarPedido(c.proceso).includes(clave);
+        const items = [];
+        (plDesfasados.fueraDelPedido || []).forEach((c, i) => {
+          if (pasa(c)) items.push({ tipo: "fuera", c, i });
+        });
+        plDesfasados.combinaciones.forEach((c, i) => {
+          if (pasa(c)) items.push({ tipo: "estandar", c, i });
+        });
+        return items;
       }
 
       function _textoEficienciaPl(antes, despues) {
@@ -12671,37 +12745,360 @@
         );
       }
 
+      function _tarjetaFueraPl(c, i) {
+        const bloqueado = plProcesosEnCurso ? " disabled" : "";
+        const fechas =
+          c.desde === c.hasta
+            ? "el " + _textoFechaChip(c.desde)
+            : "del " +
+              _textoFechaChip(c.desde) +
+              " al " +
+              _textoFechaChip(c.hasta);
+        const linea = (texto) =>
+          `<div class="hint" style="margin: 2px 0 0">${escapeHtml(texto)}</div>`;
+        const elegido = plDestinoElegido[i];
+        const opciones =
+          '<option value="">Elige el proceso del pedido...</option>' +
+          c.destinos
+            .map(
+              (d, j) =>
+                `<option value="${j}"${String(elegido) === String(j) ? " selected" : ""}>${escapeHtml(d.nombre + " (" + _numPl(d.estandar) + " u/h)")}</option>`,
+            )
+            .join("");
+        return (
+          `<div class="pl-tarjeta">` +
+          `<div class="pl-cabecera"><strong>Pedido ${escapeHtml(c.pedido)}</strong>` +
+          (c.pedidoCerrado
+            ? '<span class="pl-distintivo">Cerrado</span>'
+            : "") +
+          `</div>` +
+          linea(c.proceso) +
+          linea(_textoRegistrosPl(c) + " " + fechas) +
+          linea(
+            "Estándar en los registros: " +
+              _textoViejosPl(c) +
+              " · eficiencia: " +
+              (c.eficienciaAntes === null
+                ? "sin eficiencia"
+                : c.eficienciaAntes + " %"),
+          ) +
+          `<label for="plDestino${i}" style="margin-top: 6px">Pasan a</label>` +
+          `<select id="plDestino${i}" onchange="plDestinoElegido[${i}] = this.value"${bloqueado}>${opciones}</select>` +
+          (c.pedidoCerrado
+            ? '<div class="msg info">El pedido está cerrado: al mover también cambia su eficiencia en Seguimiento paquetes.</div>'
+            : "") +
+          `<div class="pl-acciones"><button type="button" class="btn-gv-mini btn-gv-contorno" data-proc-mover="${i}"${bloqueado}>Mover</button></div>` +
+          `</div>`
+        );
+      }
+
       function _renderDesfasadosPl() {
         document.getElementById("btnPlProcesosBloque").style.display = "none";
         const alerta = document.getElementById("plProcesosAlerta");
         const contenedor = document.getElementById("plProcesosLista");
         const mas = document.getElementById("btnPlProcesosMas");
+        const manual =
+          '<div class="pl-acciones" style="justify-content: flex-start; margin: 0 0 8px; grid-column: 1 / -1">' +
+          '<button type="button" class="btn-gv-mini btn-gv-contorno" data-proc-mover-manual="1"' +
+          (plProcesosEnCurso ? " disabled" : "") +
+          ">Mover registros de un pedido</button></div>";
         if (!plDesfasados || plDesfasados.error) {
-          contenedor.innerHTML = "";
+          contenedor.innerHTML = manual;
           mas.style.display = "none";
           alerta.innerHTML = !plDesfasados
-            ? '<p class="hint">Buscando registros con estándar viejo...</p>'
+            ? '<p class="hint">Buscando registros por corregir...</p>'
             : `<div class="msg err">${escapeHtml(plDesfasados.error)}</div>`;
           return;
         }
         const lista = _plDesfasadosFiltrados();
         const visibles = lista.slice(0, plProcesosMostrados);
-        contenedor.innerHTML = visibles
-          .map((c) =>
-            _tarjetaDesfasadoPl(c, plDesfasados.combinaciones.indexOf(c)),
-          )
-          .join("");
+        const fuera = (plDesfasados.fueraDelPedido || []).length;
+        const total = fuera + plDesfasados.combinaciones.length;
+        const titulo = (texto, n) =>
+          `<h4 style="margin: 12px 0 4px; grid-column: 1 / -1">${escapeHtml(texto)} (${n})</h4>`;
+        let html = manual;
+        let tipo = "";
+        visibles.forEach((x) => {
+          if (x.tipo !== tipo) {
+            tipo = x.tipo;
+            html +=
+              tipo === "fuera"
+                ? titulo(
+                    "Con un proceso que ya no está en su pedido",
+                    lista.filter((y) => y.tipo === "fuera").length,
+                  )
+                : titulo(
+                    "Con un estándar viejo",
+                    lista.filter((y) => y.tipo === "estandar").length,
+                  );
+          }
+          html +=
+            x.tipo === "fuera"
+              ? _tarjetaFueraPl(x.c, x.i)
+              : _tarjetaDesfasadoPl(x.c, x.i);
+        });
+        contenedor.innerHTML = html;
+        const sp = plDesfasados.sinPedido;
+        const notaSinPedido =
+          sp && sp.registros
+            ? " Hay " +
+              sp.registros +
+              (sp.registros === 1 ? " registro" : " registros") +
+              (sp.pedidos === 1
+                ? " de 1 pedido que ya no existe"
+                : " de " + sp.pedidos + " pedidos que ya no existen") +
+              ": no hay a qué proceso moverlos."
+            : "";
         alerta.innerHTML = lista.length
-          ? '<p class="hint">Mostrando ' +
-            visibles.length +
-            " de " +
-            lista.length +
-            (lista.length === 1 ? " combinación" : " combinaciones") +
-            " de pedido y proceso. Recalcular iguala los registros al estándar de hoy del pedido y recalcula su eficiencia. Revisa cada una: si el cambio de estándar fue a propósito, déjala como está.</p>"
-          : plDesfasados.combinaciones.length
+          ? '<p class="hint">' +
+            escapeHtml(
+              "Mostrando " +
+                visibles.length +
+                " de " +
+                lista.length +
+                (lista.length === 1 ? " combinación" : " combinaciones") +
+                " de pedido y proceso. Mover pasa los registros a un proceso de hoy del pedido, con su nombre y su estándar; Recalcular iguala los registros al estándar de hoy. Revisa cada una: si el cambio fue a propósito, déjala como está." +
+                notaSinPedido,
+            ) +
+            "</p>"
+          : total
             ? '<p class="hint">No hay registros con ese filtro.</p>'
-            : '<p class="hint">Todos los registros tienen el estándar de hoy de su pedido.</p>';
+            : '<p class="hint">' +
+              escapeHtml(
+                "Todos los registros tienen un proceso de su pedido y el estándar de hoy." +
+                  notaSinPedido,
+              ) +
+              "</p>";
         mas.style.display = lista.length > visibles.length ? "" : "none";
+      }
+
+      // Simula, confirma y aplica un movimiento (la tarjeta y el modal).
+      function _moverConConfirmacionPl(movimiento, alError) {
+        plProcesosEnCurso = true;
+        renderPlProcesos();
+        document.getElementById("plProcesosMensaje").innerHTML =
+          '<p class="hint">Revisando...</p>';
+        const terminar = function (clase, texto) {
+          plProcesosEnCurso = false;
+          renderPlProcesos();
+          if (texto) _mensajeProcesosPl(clase, texto);
+          else document.getElementById("plProcesosMensaje").innerHTML = "";
+        };
+        return llamarAPI("moverRegistrosProceso", {
+          movimientos: [movimiento],
+          soloSimular: true,
+        })
+          .then(function (res) {
+            if (res.sesionVencida) {
+              plProcesosEnCurso = false;
+              return;
+            }
+            if (!res.success) {
+              terminar();
+              if (alError) return alError(res.message);
+              _mensajeProcesosPl("err", res.message);
+              _cargarDesfasadosPl();
+              return;
+            }
+            if (res.sinCambios) {
+              terminar("ok", "Ese proceso ya no tiene registros en el pedido.");
+              _cargarDesfasadosPl();
+              return;
+            }
+            const s = res.movimientos[0];
+            terminar();
+            if (alError) cerrarMoverPl();
+            pedirConfirmarPl(
+              "Mover registros",
+              "Pedido " +
+                s.pedido +
+                "\n\n" +
+                _textoRegistrosPl(s) +
+                " de\n" +
+                s.origen +
+                " (" +
+                _textoViejosPl(s) +
+                " u/h)\npasan a\n" +
+                s.destino +
+                " (" +
+                _numPl(s.estandar) +
+                " u/h).\n\nEficiencia de estos registros: " +
+                _textoEficienciaPl(s.eficienciaAntes, s.eficienciaDespues) +
+                "." +
+                (s.pedidoCerrado
+                  ? "\nEl pedido está cerrado: también cambia su eficiencia en Seguimiento paquetes."
+                  : "") +
+                (s.origenEnPedido
+                  ? '\n"' +
+                    s.origen +
+                    '" sigue en el pedido: si no se debe usar más, quítalo del pedido (en la hoja Procesos hasta el corte).'
+                  : "") +
+                "\n\nHazlo solo si esos registros eran de ese proceso.",
+              "Mover",
+              false,
+              () =>
+                _enviarCorreccionPl(
+                  "moverRegistrosProceso",
+                  { movimientos: [movimiento] },
+                  "Pedido " + s.pedido + ": ",
+                ),
+            );
+          })
+          .catch(function (err) {
+            terminar();
+            const texto = "Error de conexión: " + err.message;
+            if (alError) return alError(texto);
+            _mensajeProcesosPl("err", texto);
+          });
+      }
+
+      function _moverFueraPl(i) {
+        if (!plDesfasados || !plDesfasados.fueraDelPedido || plProcesosEnCurso)
+          return;
+        const c = plDesfasados.fueraDelPedido[i];
+        if (!c) return;
+        const j = plDestinoElegido[i];
+        const d = j === undefined || j === "" ? null : c.destinos[Number(j)];
+        if (!d)
+          return _mensajeProcesosPl(
+            "err",
+            "Pedido " +
+              c.pedido +
+              ": elige a qué proceso del pedido pasan los registros.",
+          );
+        _moverConConfirmacionPl({
+          pedido: c.pedido,
+          origen: c.proceso,
+          destino: d.nombre,
+          estandar: d.estandar,
+        });
+      }
+
+      // ---- Modal: mover registros de un pedido (M, 02-12) ----
+      let plMover = null; // respuesta de obtenerProcesosRegistrosPedido
+      let plMoverEnCurso = false;
+
+      function abrirMoverPl() {
+        if (plProcesosEnCurso) return;
+        plMover = null;
+        plMoverEnCurso = false;
+        document.getElementById("moverPlPedido").value = "";
+        document.getElementById("moverPlAlerta").innerHTML = "";
+        document.getElementById("moverPlCampos").style.display = "none";
+        document.getElementById("btnMoverPlRevisar").disabled = true;
+        document.getElementById("btnMoverPlBuscar").disabled = false;
+        document.getElementById("modalMoverPl").classList.add("visible");
+        document.getElementById("moverPlPedido").focus();
+      }
+
+      function cerrarMoverPl() {
+        plMover = null;
+        document.getElementById("modalMoverPl").classList.remove("visible");
+      }
+
+      function _errorMoverPl(texto) {
+        document.getElementById("moverPlAlerta").innerHTML =
+          `<div class="msg err">${escapeHtml(texto)}</div>`;
+      }
+
+      function buscarPedidoMoverPl() {
+        if (plMoverEnCurso) return;
+        const pedido = document.getElementById("moverPlPedido").value.trim();
+        if (!pedido) return _errorMoverPl("Escribe el número de pedido.");
+        plMover = null;
+        plMoverEnCurso = true;
+        document.getElementById("moverPlCampos").style.display = "none";
+        document.getElementById("btnMoverPlRevisar").disabled = true;
+        document.getElementById("btnMoverPlBuscar").disabled = true;
+        document.getElementById("moverPlAlerta").innerHTML =
+          '<p class="hint">Buscando...</p>';
+        const terminar = function () {
+          plMoverEnCurso = false;
+          document.getElementById("btnMoverPlBuscar").disabled = false;
+        };
+        llamarAPI("obtenerProcesosRegistrosPedido", { pedido })
+          .then(function (res) {
+            terminar();
+            if (res.sesionVencida) return;
+            if (!res.success) return _errorMoverPl(res.message);
+            if (!res.origenes.length)
+              return _errorMoverPl(
+                "El pedido " + res.pedido + " no tiene registros.",
+              );
+            plMover = res;
+            document.getElementById("moverPlAlerta").innerHTML = "";
+            document.getElementById("moverPlOrigen").innerHTML =
+              '<option value="">Elige el proceso...</option>' +
+              res.origenes
+                .map(
+                  (o, i) =>
+                    `<option value="${i}">${escapeHtml(o.proceso + " · " + _textoRegistrosPl(o) + (o.enPedido ? "" : " · ya no está en el pedido"))}</option>`,
+                )
+                .join("");
+            document.getElementById("moverPlDestino").innerHTML =
+              '<option value="">Elige el proceso...</option>' +
+              res.destinos
+                .map(
+                  (d, i) =>
+                    `<option value="${i}">${escapeHtml(d.nombre + " (" + _numPl(d.estandar) + " u/h)")}</option>`,
+                )
+                .join("");
+            document.getElementById("moverPlCampos").style.display = "";
+            _notaMoverPl();
+          })
+          .catch(function (err) {
+            terminar();
+            _errorMoverPl("Error de conexión: " + err.message);
+          });
+      }
+
+      function _eleccionMoverPl() {
+        if (!plMover) return null;
+        const o = document.getElementById("moverPlOrigen").value;
+        const d = document.getElementById("moverPlDestino").value;
+        return {
+          origen: o === "" ? null : plMover.origenes[Number(o)],
+          destino: d === "" ? null : plMover.destinos[Number(d)],
+        };
+      }
+
+      function _notaMoverPl() {
+        const e = _eleccionMoverPl();
+        const nota = document.getElementById("moverPlNota");
+        const boton = document.getElementById("btnMoverPlRevisar");
+        if (!e || !e.origen || !e.destino) {
+          nota.textContent = "";
+          boton.disabled = true;
+          return;
+        }
+        const mismo =
+          e.origen.proceso.toLowerCase() === e.destino.nombre.toLowerCase();
+        nota.textContent = mismo
+          ? "Elige un proceso distinto del de origen."
+          : _textoRegistrosPl(e.origen) +
+            " pasan a " +
+            e.destino.nombre +
+            " con " +
+            _numPl(e.destino.estandar) +
+            " u/h." +
+            (plMover.pedidoCerrado
+              ? " El pedido está cerrado: también cambia su eficiencia en Seguimiento paquetes."
+              : "");
+        boton.disabled = mismo;
+      }
+
+      function revisarMoverPl() {
+        const e = _eleccionMoverPl();
+        if (!e || !e.origen || !e.destino || plMoverEnCurso) return;
+        _moverConConfirmacionPl(
+          {
+            pedido: plMover.pedido,
+            origen: e.origen.proceso,
+            destino: e.destino.nombre,
+            estandar: e.destino.estandar,
+          },
+          _errorMoverPl,
+        );
       }
 
       function _recalcularDesfasadoPl(i) {
@@ -12776,16 +13173,28 @@
       // Aplica el recálculo de las combinaciones (ya confirmado) y recarga la
       // lista. Lo usan la vista y el aviso después de editar el catálogo.
       function _enviarRecalculoPl(combinaciones, prefijo) {
+        _enviarCorreccionPl(
+          "recalcularEstandarRegistros",
+          { combinaciones },
+          prefijo,
+        );
+      }
+
+      // Aplica una corrección ya confirmada (recalcular o mover) y recarga la
+      // lista.
+      function _enviarCorreccionPl(accion, datos, prefijo) {
+        const mover = accion === "moverRegistrosProceso";
         plProcesosEnCurso = true;
         renderPlProcesos();
-        document.getElementById("plProcesosMensaje").innerHTML =
-          '<p class="hint">Recalculando...</p>';
+        document.getElementById("plProcesosMensaje").innerHTML = mover
+          ? '<p class="hint">Moviendo...</p>'
+          : '<p class="hint">Recalculando...</p>';
         const terminar = function (clase, texto) {
           plProcesosEnCurso = false;
           renderPlProcesos();
           _mensajeProcesosPl(clase, texto);
         };
-        llamarAPI("recalcularEstandarRegistros", { combinaciones })
+        llamarAPI(accion, datos)
           .then(function (res) {
             if (res.sesionVencida) {
               plProcesosEnCurso = false;
@@ -12797,13 +13206,22 @@
               return;
             }
             const texto = res.sinCambios
-              ? "No había registros por recalcular."
+              ? mover
+                ? "No había registros por mover."
+                : "No había registros por recalcular."
               : prefijo +
-                (res.registros === 1
-                  ? "se recalculó 1 registro"
-                  : "se recalcularon " + res.registros + " registros") +
-                (res.pedidos > 1 ? " de " + res.pedidos + " pedidos" : "") +
-                " con el estándar de hoy." +
+                (mover
+                  ? (res.registros === 1
+                      ? "se movió 1 registro a "
+                      : "se movieron " + res.registros + " registros a ") +
+                    '"' +
+                    res.movimientos[0].destino +
+                    '".'
+                  : (res.registros === 1
+                      ? "se recalculó 1 registro"
+                      : "se recalcularon " + res.registros + " registros") +
+                    (res.pedidos > 1 ? " de " + res.pedidos + " pedidos" : "") +
+                    " con el estándar de hoy.") +
                 (res.seguimiento && res.seguimiento.length
                   ? " También se actualizó la eficiencia en Seguimiento paquetes."
                   : "") +
@@ -13145,6 +13563,11 @@
       document
         .getElementById("plProcesosLista")
         .addEventListener("click", function (e) {
+          const mover = e.target.closest("[data-proc-mover]");
+          if (mover && !mover.disabled)
+            return _moverFueraPl(Number(mover.dataset.procMover));
+          const manual = e.target.closest("[data-proc-mover-manual]");
+          if (manual && !manual.disabled) return abrirMoverPl();
           const recalcular = e.target.closest("[data-proc-recalcular]");
           if (recalcular && !recalcular.disabled)
             return _recalcularDesfasadoPl(
@@ -13485,7 +13908,7 @@
                   (rc.registros === 1
                     ? "1 registro ya enviado sigue"
                     : rc.registros + " registros ya enviados siguen") +
-                  ' con otro estándar: están en "Registros con estándar viejo".',
+                  ' con otro estándar: están en "Registros por corregir".',
               );
               pedirConfirmarPl(
                 "Recalcular registros ya enviados",
@@ -13501,7 +13924,7 @@
                   (rc.restantes
                     ? "\nQuedan " +
                       rc.restantes +
-                      ' pedidos más para recalcular desde "Registros con estándar viejo".'
+                      ' pedidos más para recalcular desde "Registros por corregir".'
                     : "") +
                   "\n\nSi el estándar viejo era correcto para lo que ya se hizo, cancela.",
                 "Recalcular",
