@@ -1177,9 +1177,20 @@ export const accionesPlaneacion = {
         "SUM(CASE WHEN " +
         _sqlEanReferente("v.") +
         " THEN v.unidades_totales ELSE 0 END) AS unidadesEan, " +
+        "SUM(CASE WHEN " +
+        _sqlEanReferente("v.") +
+        " THEN 1 ELSE 0 END) AS nReferentes, " +
         "EXISTS(SELECT 1 FROM registros r WHERE r.numero_pedido = v.numero_pedido) AS conRegistros " +
         "FROM validacion_eanes v GROUP BY v.numero_pedido, v.sublinea",
     ).all();
+    // Pedidos cerrados ("Cumple" o "No cumple"): su fila vigente de
+    // Seguimiento paquetes.
+    const { results: cierres } = await env.DB.prepare(
+      "SELECT numero_pedido AS pedido, estado FROM seguimiento_paquetes WHERE vigente = 1",
+    ).all();
+    const cierrePorPedido = new Map(
+      cierres.map((c) => [c.pedido, String(c.estado || "")]),
+    );
 
     const porPedido = new Map();
     const _entrada = (pedido) => {
@@ -1191,6 +1202,7 @@ export const accionesPlaneacion = {
           porEtapas: false,
           unidadesPedidas: 0,
           unidadesEan: 0,
+          nReferentes: 0,
         });
       }
       return porPedido.get(pedido);
@@ -1219,6 +1231,7 @@ export const accionesPlaneacion = {
       const e = _entrada(v.pedido);
       e.conRegistros = e.conRegistros || v.conRegistros === 1;
       e.unidadesEan += Number(v.unidadesEan) || 0;
+      e.nReferentes += Number(v.nReferentes) || 0;
       const s = e.sublineas.find((x) => x.sublinea === v.sublinea);
       if (s) s.eanes = v.eanes;
       else
@@ -1311,6 +1324,11 @@ export const accionesPlaneacion = {
         unidadesEan: _redondear2(e.unidadesEan),
         conRegistros: e.conRegistros,
         porEtapas: e.porEtapas,
+        // Sin EAN que cuenten (solo EAN 0 sin límite o sin unidades, o sin
+        // EAN): es una actividad. Mismo criterio que Seguimiento paquetes.
+        actividad: e.nReferentes === 0,
+        // "Cumple" o "No cumple" si está cerrado; "" si sigue abierto.
+        cierre: cierrePorPedido.get(e.pedido) || "",
         soloEnValidacion: reales.length === 0,
         alertas,
       };

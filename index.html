@@ -410,6 +410,13 @@
         font-weight: 700;
         white-space: nowrap;
       }
+      .pl-distintivo.pl-cumple {
+        background: var(--gv-aquamarine);
+      }
+      .pl-distintivo.pl-no-cumple {
+        background: var(--gv-platinum);
+        box-shadow: inset 0 0 0 1px var(--gv-borde);
+      }
       .pl-sublineas {
         display: flex;
         flex-wrap: wrap;
@@ -2247,6 +2254,41 @@
           <div
             class="filtro-estado-seg"
             role="group"
+            aria-label="Tipo de pedido"
+            style="margin-bottom: 8px"
+          >
+            <button
+              type="button"
+              class="chip-estado"
+              data-tipo-pl="pedidos"
+              aria-pressed="true"
+              onclick="cambiarTipoPlPedidos('pedidos')"
+            >
+              Pedidos <span class="pl-conteo" id="plConteoTipoPedidos"></span>
+            </button>
+            <button
+              type="button"
+              class="chip-estado"
+              data-tipo-pl="actividades"
+              aria-pressed="false"
+              onclick="cambiarTipoPlPedidos('actividades')"
+            >
+              Actividades
+              <span class="pl-conteo" id="plConteoTipoActividades"></span>
+            </button>
+            <button
+              type="button"
+              class="chip-estado"
+              data-tipo-pl="todos"
+              aria-pressed="false"
+              onclick="cambiarTipoPlPedidos('todos')"
+            >
+              Todos <span class="pl-conteo" id="plConteoTipoTodos"></span>
+            </button>
+          </div>
+          <div
+            class="filtro-estado-seg"
+            role="group"
             aria-label="Filtrar pedidos"
             style="margin-bottom: 12px"
           >
@@ -2258,6 +2300,35 @@
               onclick="cambiarFiltroPlPedidos('')"
             >
               Todos <span class="pl-conteo" id="plConteoTodos"></span>
+            </button>
+            <button
+              type="button"
+              class="chip-estado"
+              data-filtro-pl="sinTocar"
+              aria-pressed="false"
+              onclick="cambiarFiltroPlPedidos('sinTocar')"
+            >
+              Sin tocar <span class="pl-conteo" id="plConteoSinTocar"></span>
+            </button>
+            <button
+              type="button"
+              class="chip-estado"
+              data-filtro-pl="conRegistros"
+              aria-pressed="false"
+              onclick="cambiarFiltroPlPedidos('conRegistros')"
+            >
+              Con registros
+              <span class="pl-conteo" id="plConteoConRegistros"></span>
+            </button>
+            <button
+              type="button"
+              class="chip-estado"
+              data-filtro-pl="completados"
+              aria-pressed="false"
+              onclick="cambiarFiltroPlPedidos('completados')"
+            >
+              Completados
+              <span class="pl-conteo" id="plConteoCompletados"></span>
             </button>
             <button
               type="button"
@@ -2484,27 +2555,23 @@
           <div class="cp-col">
             <label for="cpProceso">Procesos</label>
             <div id="cpProcesos"></div>
-            <div class="add-row" style="margin-bottom: 14px">
-              <div class="campo-sugerencias">
-                <input
-                  id="cpProceso"
-                  autocomplete="off"
-                  enterkeyhint="done"
-                  placeholder="Busca un proceso del catálogo..."
-                />
-                <div
-                  id="sugCpProceso"
-                  class="lista-sugerencias"
-                  role="listbox"
-                ></div>
-              </div>
-              <button type="button" onclick="agregarProcesoCrearPedido()">
-                Agregar
-              </button>
+            <div class="campo-sugerencias">
+              <input
+                id="cpProceso"
+                autocomplete="off"
+                enterkeyhint="done"
+                placeholder="Busca un proceso del catálogo..."
+              />
+              <div
+                id="sugCpProceso"
+                class="lista-sugerencias"
+                role="listbox"
+              ></div>
             </div>
             <p class="hint" style="margin-top: -6px" id="cpProcesosHint">
-              Solo procesos activos del catálogo, con su estándar y su link. Si
-              falta uno, créalo en el módulo Procesos.
+              Elige uno de la lista para agregarlo. Solo procesos activos del
+              catálogo, con su estándar y su link. Si falta uno, créalo en el
+              módulo Procesos.
             </p>
             <label for="cpFecha">Fecha de creación</label>
             <input id="cpFecha" readonly />
@@ -8166,6 +8233,9 @@
       const PL_PEDIDOS_POR_PAGINA = 50;
       let plPedidos = [];
       let plFiltroPedidos = "";
+      // Tipo: "pedidos" (con EAN que cuentan), "actividades" o "todos". La
+      // lista abre en "pedidos": las actividades son la mayoría.
+      let plTipoPedidos = "pedidos";
       let plPedidosMostrados = PL_PEDIDOS_POR_PAGINA;
       let plClientes = [];
       let plFiltroClientes = "";
@@ -8212,10 +8282,20 @@
         plFiltroPedidos = "";
         plPedidosMostrados = PL_PEDIDOS_POR_PAGINA;
         _marcarChipsPl("data-filtro-pl", "");
+        plTipoPedidos = "pedidos";
+        _marcarChipsPl("data-tipo-pl", "pedidos");
         plPedidos = [];
-        ["plConteoTodos", "plConteoAlertas", "plConteoSinEan"].forEach(
-          (id) => (document.getElementById(id).textContent = ""),
-        );
+        [
+          "plConteoTipoPedidos",
+          "plConteoTipoActividades",
+          "plConteoTipoTodos",
+          "plConteoTodos",
+          "plConteoSinTocar",
+          "plConteoConRegistros",
+          "plConteoCompletados",
+          "plConteoAlertas",
+          "plConteoSinEan",
+        ].forEach((id) => (document.getElementById(id).textContent = ""));
         document.getElementById("plPedidosLista").innerHTML = "";
         document.getElementById("plPedidosNota").textContent = "";
         document.getElementById("btnPlPedidosMas").style.display = "none";
@@ -8248,13 +8328,47 @@
         document.getElementById("plPedidosNota").textContent = plEdicionPedidos
           ? "Al editar, lo que ya tiene EAN o registros no se puede quitar. Solo se pueden eliminar los pedidos sin registros."
           : 'Hasta el corte, los pedidos se siguen montando en la hoja "Numero pedidos": puedes ver los formularios, pero no crear, editar ni eliminar.';
-        document.getElementById("plConteoTodos").textContent =
-          "(" + plPedidos.length + ")";
-        document.getElementById("plConteoAlertas").textContent =
-          "(" + plPedidos.filter((p) => p.alertas.length).length + ")";
-        document.getElementById("plConteoSinEan").textContent =
-          "(" + plPedidos.filter((p) => p.eanes === 0).length + ")";
+        _pintarConteosPl();
         renderPlPedidos();
+      }
+
+      function _plDelTipo(p) {
+        if (plTipoPedidos === "pedidos") return !p.actividad;
+        if (plTipoPedidos === "actividades") return !!p.actividad;
+        return true;
+      }
+
+      // Estado: "sinTocar" y "conRegistros" son pedidos abiertos;
+      // "completados" son los cerrados, Cumple o No cumple.
+      function _plDelEstado(p, filtro) {
+        if (filtro === "sinTocar") return !p.cierre && !p.conRegistros;
+        if (filtro === "conRegistros") return !p.cierre && p.conRegistros;
+        if (filtro === "completados") return !!p.cierre;
+        if (filtro === "alertas") return p.alertas.length > 0;
+        if (filtro === "sinEan") return p.eanes === 0;
+        return true;
+      }
+
+      // Los chips de tipo cuentan sobre todos; los de estado, sobre el tipo
+      // elegido, para que cada chip diga cuántos va a mostrar.
+      function _pintarConteosPl() {
+        const poner = (id, n) =>
+          (document.getElementById(id).textContent = "(" + n + ")");
+        const actividades = plPedidos.filter((p) => p.actividad).length;
+        poner("plConteoTipoPedidos", plPedidos.length - actividades);
+        poner("plConteoTipoActividades", actividades);
+        poner("plConteoTipoTodos", plPedidos.length);
+        const base = plPedidos.filter(_plDelTipo);
+        [
+          ["plConteoTodos", ""],
+          ["plConteoSinTocar", "sinTocar"],
+          ["plConteoConRegistros", "conRegistros"],
+          ["plConteoCompletados", "completados"],
+          ["plConteoAlertas", "alertas"],
+          ["plConteoSinEan", "sinEan"],
+        ].forEach(([id, filtro]) =>
+          poner(id, base.filter((p) => _plDelEstado(p, filtro)).length),
+        );
       }
 
       // Recarga en segundo plano tras un cambio en los EAN: conserva el
@@ -8284,8 +8398,7 @@
           document.getElementById("plPedidoBuscar").value,
         );
         return plPedidos.filter(function (p) {
-          if (plFiltroPedidos === "alertas" && !p.alertas.length) return false;
-          if (plFiltroPedidos === "sinEan" && p.eanes > 0) return false;
+          if (!_plDelTipo(p) || !_plDelEstado(p, plFiltroPedidos)) return false;
           if (!clave) return true;
           return (
             normalizarPedido(p.pedido).includes(clave) ||
@@ -8361,9 +8474,16 @@
           `<div class="pl-cabecera"><strong>Pedido ${escapeHtml(p.pedido)}</strong>` +
           `<span class="pl-fecha">${p.fecha ? escapeHtml(_textoFechaChip(p.fecha)) : "Sin fecha"}</span>` +
           (p.porEtapas ? '<span class="pl-distintivo">Por etapas</span>' : "") +
-          (p.conRegistros
-            ? '<span class="pl-distintivo">Con registros</span>'
+          (p.actividad && plTipoPedidos !== "actividades"
+            ? '<span class="pl-distintivo">Actividad</span>'
             : "") +
+          // Cerrado: Cumple o No cumple, sin abrir los EAN. Abierto: si ya
+          // tiene registros.
+          (p.cierre
+            ? `<span class="pl-distintivo ${p.cierre === "Cumple" ? "pl-cumple" : "pl-no-cumple"}">${escapeHtml(p.cierre)}</span>`
+            : p.conRegistros
+              ? '<span class="pl-distintivo">Con registros</span>'
+              : "") +
           `</div>` +
           datos +
           `<div class="pl-sublineas">${sublineas}</div>` +
@@ -8398,6 +8518,14 @@
 
       function verMasPlPedidos() {
         plPedidosMostrados += PL_PEDIDOS_POR_PAGINA;
+        renderPlPedidos();
+      }
+
+      function cambiarTipoPlPedidos(tipo) {
+        plTipoPedidos = tipo;
+        plPedidosMostrados = PL_PEDIDOS_POR_PAGINA;
+        _marcarChipsPl("data-tipo-pl", tipo);
+        _pintarConteosPl();
         renderPlPedidos();
       }
 
@@ -9924,7 +10052,7 @@
               : "Crear pedido";
         document.getElementById("cpProcesosHint").textContent = _porEtapasCp()
           ? 'Marca "Cuenta unidades" en cada proceso que es una etapa: cada etapa tiene como meta las unidades pedidas, en el orden de la lista (↑ para subirla). Los demás se registran sin sumar. Lleva una sola sublínea.'
-          : "Solo procesos activos del catálogo, con su estándar y su link. Si falta uno, créalo en el módulo Procesos.";
+          : "Elige uno de la lista para agregarlo. Solo procesos activos del catálogo, con su estándar y su link. Si falta uno, créalo en el módulo Procesos.";
         document.getElementById("btnCrearPedido").textContent = editar
           ? "Guardar cambios"
           : interna
@@ -10208,15 +10336,26 @@
             })),
         true,
       );
+      // Procesos: lista completa del catálogo activo al enfocar, como
+      // Sublíneas, sin los que ya están en el pedido. Elegir uno lo agrega.
       activarSugerenciasPedido(
         "cpProceso",
         "sugCpProceso",
         agregarProcesoCrearPedido,
         () =>
-          ((cpDatos && cpDatos.procesos) || []).map((p) => ({
-            valor: p.nombre,
-            clave: normalizarPedido(p.nombre),
-          })),
+          ((cpDatos && cpDatos.procesos) || [])
+            .filter(
+              (p) =>
+                !cpProcesos.some(
+                  (x) =>
+                    normalizarPedido(x.nombre) === normalizarPedido(p.nombre),
+                ),
+            )
+            .map((p) => ({
+              valor: p.nombre,
+              clave: normalizarPedido(p.nombre),
+            })),
+        true,
       );
 
       // Arma el envío y revisa lo básico en el navegador; el Worker vuelve a
