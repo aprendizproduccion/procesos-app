@@ -2697,8 +2697,8 @@
           <strong id="plSeleccionConteo"></strong>
           <p class="hint" style="margin: 2px 0 8px">
             Marca a las personas o usa "Seleccionar los filtrados" (toma a todas
-            las que muestra el filtro, no solo las de esta página). Las áreas
-            no tienen turno ni equipo.
+            las que muestra el filtro, no solo las de esta página). Las áreas no
+            tienen turno ni equipo.
           </p>
           <div class="pl-botones" style="margin-bottom: 8px">
             <button
@@ -4093,6 +4093,44 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js"></script>
     <script src="api.js?v=20261110"></script>
     <script>
+      // Si api.js no cargó (mala señal en la terminal), llamarAPI no existe y
+      // la primera llamada cortaba el resto del script: la página quedaba rota
+      // a medias (Sentry PROCESOS-APP-WEB-3 a WEB-7). Este reemplazo deja
+      // correr el script completo, rechaza cada llamada con un error normal
+      // (lo atiende el .catch de siempre) y muestra un aviso para recargar.
+      let _avisoApiMostrado = false;
+      function _avisarApiNoCargo() {
+        if (_avisoApiMostrado) return;
+        _avisoApiMostrado = true;
+        if (window.Sentry) Sentry.captureMessage("api.js no cargó", "warning");
+        const aviso = document.createElement("div");
+        aviso.setAttribute("role", "alert");
+        aviso.style.cssText =
+          "position:fixed;top:0;left:0;right:0;z-index:99999;background:#1a1a1a;" +
+          "color:#fff;padding:12px 16px;font-size:16px;display:flex;gap:12px;" +
+          "align-items:center;justify-content:center;flex-wrap:wrap;text-align:center";
+        aviso.textContent = "La app no terminó de cargar por la conexión.";
+        const boton = document.createElement("button");
+        boton.type = "button";
+        boton.textContent = "Recargar";
+        boton.style.cssText =
+          "background:#3DEAA9;color:#000;border:0;border-radius:6px;" +
+          "padding:10px 18px;font-size:16px;font-weight:600;min-height:48px";
+        boton.onclick = function () {
+          location.reload();
+        };
+        aviso.appendChild(boton);
+        document.body.appendChild(aviso);
+      }
+      if (typeof llamarAPI !== "function") {
+        window.llamarAPI = function () {
+          _avisarApiNoCargo();
+          return Promise.reject(
+            new Error("La app no terminó de cargar. Recarga la página."),
+          );
+        };
+      }
+
       let rolActual = null;
       // Nombre de quien inició sesión con cédula (hoy solo Planeación). Es solo
       // para la interfaz: la sesión real es la cookie rp_ses.
@@ -5067,8 +5105,13 @@
         jet: _tokenMarca("--gv-jet"),
         fuente: _tokenMarca("--gv-fuente"),
       };
-      Chart.defaults.font.family = GV.fuente;
-      Chart.defaults.color = GV.jet;
+      // Sin Chart.js (cdnjs no cargó) esto cortaba el resto del script igual
+      // que un api.js caído. Las gráficas fallan solas al abrirse; el resto
+      // de la app sigue funcionando.
+      if (window.Chart) {
+        Chart.defaults.font.family = GV.fuente;
+        Chart.defaults.color = GV.jet;
+      }
 
       let chartEstadoPaquetes = null;
       let chartEficienciaPaquetes = null;
@@ -7412,7 +7455,13 @@
       }
 
       // Carga inicial (forzada: arranca el reloj del tope de frecuencia).
-      refrescarCatalogos(true);
+      // Un error aquí no debe cortar el resto del script (Sentry WEB-3).
+      try {
+        refrescarCatalogos(true);
+      } catch (err) {
+        console.error("Error en la carga inicial de catálogos:", err);
+        if (window.Sentry) Sentry.captureException(err);
+      }
 
       // ---------------- LÓGICA DE FILTROS ----------------
 
@@ -11694,7 +11743,8 @@
               ? "1 persona seleccionada"
               : n + " personas seleccionadas");
         const listo = modoEquipo
-          ? quitar || !!document.getElementById("plSeleccionEquipo").value.trim()
+          ? quitar ||
+            !!document.getElementById("plSeleccionEquipo").value.trim()
           : !!document.getElementById("plSeleccionTurno").value;
         document.getElementById("btnPlAplicarSeleccion").disabled =
           plSeleccionEnCurso || !n || !listo;
