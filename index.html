@@ -674,6 +674,17 @@
         body.pl-escritorio .pl-barra select {
           margin-bottom: 0;
         }
+        /* Pedidos: buscador más corto (~60 % del de antes) y el selector de
+           estado al lado de los chips de tipo. */
+        body.pl-escritorio .pl-barra > #plPedidoBuscar {
+          flex: 0 1 470px;
+        }
+        body.pl-escritorio .pl-barra > #plFiltroEstado {
+          order: -1;
+          flex: 0 0 auto;
+          width: auto;
+          min-width: 210px;
+        }
         body.pl-escritorio .pl-barra .btn-submit {
           min-height: 40px;
         }
@@ -2286,69 +2297,18 @@
               Todos <span class="pl-conteo" id="plConteoTipoTodos"></span>
             </button>
           </div>
-          <div
-            class="filtro-estado-seg"
-            role="group"
-            aria-label="Filtrar pedidos"
-            style="margin-bottom: 12px"
+          <select
+            id="plFiltroEstado"
+            aria-label="Filtrar pedidos por estado"
+            onchange="cambiarFiltroPlPedidos(this.value)"
           >
-            <button
-              type="button"
-              class="chip-estado"
-              data-filtro-pl=""
-              aria-pressed="true"
-              onclick="cambiarFiltroPlPedidos('')"
-            >
-              Todos <span class="pl-conteo" id="plConteoTodos"></span>
-            </button>
-            <button
-              type="button"
-              class="chip-estado"
-              data-filtro-pl="sinTocar"
-              aria-pressed="false"
-              onclick="cambiarFiltroPlPedidos('sinTocar')"
-            >
-              Sin tocar <span class="pl-conteo" id="plConteoSinTocar"></span>
-            </button>
-            <button
-              type="button"
-              class="chip-estado"
-              data-filtro-pl="conRegistros"
-              aria-pressed="false"
-              onclick="cambiarFiltroPlPedidos('conRegistros')"
-            >
-              Con registros
-              <span class="pl-conteo" id="plConteoConRegistros"></span>
-            </button>
-            <button
-              type="button"
-              class="chip-estado"
-              data-filtro-pl="completados"
-              aria-pressed="false"
-              onclick="cambiarFiltroPlPedidos('completados')"
-            >
-              Completados
-              <span class="pl-conteo" id="plConteoCompletados"></span>
-            </button>
-            <button
-              type="button"
-              class="chip-estado"
-              data-filtro-pl="alertas"
-              aria-pressed="false"
-              onclick="cambiarFiltroPlPedidos('alertas')"
-            >
-              Con alertas <span class="pl-conteo" id="plConteoAlertas"></span>
-            </button>
-            <button
-              type="button"
-              class="chip-estado"
-              data-filtro-pl="sinEan"
-              aria-pressed="false"
-              onclick="cambiarFiltroPlPedidos('sinEan')"
-            >
-              Sin EAN <span class="pl-conteo" id="plConteoSinEan"></span>
-            </button>
-          </div>
+            <option value="">Todos los estados</option>
+            <option value="sinTocar">Sin tocar</option>
+            <option value="conRegistros">Con registros</option>
+            <option value="completados">Completados</option>
+            <option value="alertas">Con alertas</option>
+            <option value="sinEan">Sin EAN</option>
+          </select>
         </div>
         <div id="plPedidosAlerta"></div>
         <div id="plPedidosLista"></div>
@@ -8281,7 +8241,7 @@
         document.getElementById("plPedidoBuscar").value = "";
         plFiltroPedidos = "";
         plPedidosMostrados = PL_PEDIDOS_POR_PAGINA;
-        _marcarChipsPl("data-filtro-pl", "");
+        document.getElementById("plFiltroEstado").value = "";
         plTipoPedidos = "pedidos";
         _marcarChipsPl("data-tipo-pl", "pedidos");
         plPedidos = [];
@@ -8289,13 +8249,8 @@
           "plConteoTipoPedidos",
           "plConteoTipoActividades",
           "plConteoTipoTodos",
-          "plConteoTodos",
-          "plConteoSinTocar",
-          "plConteoConRegistros",
-          "plConteoCompletados",
-          "plConteoAlertas",
-          "plConteoSinEan",
         ].forEach((id) => (document.getElementById(id).textContent = ""));
+        _pintarOpcionesEstadoPl(null);
         document.getElementById("plPedidosLista").innerHTML = "";
         document.getElementById("plPedidosNota").textContent = "";
         document.getElementById("btnPlPedidosMas").style.display = "none";
@@ -8358,17 +8313,31 @@
         poner("plConteoTipoPedidos", plPedidos.length - actividades);
         poner("plConteoTipoActividades", actividades);
         poner("plConteoTipoTodos", plPedidos.length);
-        const base = plPedidos.filter(_plDelTipo);
-        [
-          ["plConteoTodos", ""],
-          ["plConteoSinTocar", "sinTocar"],
-          ["plConteoConRegistros", "conRegistros"],
-          ["plConteoCompletados", "completados"],
-          ["plConteoAlertas", "alertas"],
-          ["plConteoSinEan", "sinEan"],
-        ].forEach(([id, filtro]) =>
-          poner(id, base.filter((p) => _plDelEstado(p, filtro)).length),
-        );
+        _pintarOpcionesEstadoPl(plPedidos.filter(_plDelTipo));
+      }
+
+      // Texto de cada opción del selector de estado, con su conteo sobre el
+      // tipo elegido. Sin lista (al abrir, mientras carga) va sin número.
+      const PL_ETIQUETAS_ESTADO = {
+        "": "Todos los estados",
+        sinTocar: "Sin tocar",
+        conRegistros: "Con registros",
+        completados: "Completados",
+        alertas: "Con alertas",
+        sinEan: "Sin EAN",
+      };
+      function _pintarOpcionesEstadoPl(base) {
+        document
+          .querySelectorAll("#plFiltroEstado option")
+          .forEach(function (o) {
+            const etiqueta = PL_ETIQUETAS_ESTADO[o.value] || o.value;
+            o.textContent = base
+              ? etiqueta +
+                " (" +
+                base.filter((p) => _plDelEstado(p, o.value)).length +
+                ")"
+              : etiqueta;
+          });
       }
 
       // Recarga en segundo plano tras un cambio en los EAN: conserva el
@@ -8532,7 +8501,7 @@
       function cambiarFiltroPlPedidos(filtro) {
         plFiltroPedidos = filtro;
         plPedidosMostrados = PL_PEDIDOS_POR_PAGINA;
-        _marcarChipsPl("data-filtro-pl", filtro);
+        document.getElementById("plFiltroEstado").value = filtro;
         renderPlPedidos();
       }
 
