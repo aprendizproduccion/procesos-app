@@ -23,8 +23,8 @@ const ACCIONES_PUBLICAS = new Set([
 
 // Acciones que exigen sesión de ciertos roles en cualquier modo, también en
 // mixto. Sin sesión → 401 sesionVencida (lleva al login); con sesión de otro
-// rol → 403. Hasta el corte solo entran aquí las acciones de Planeación; en el
-// corte se suman las demás y este mapa pasa a ser el mapa de permisos completo.
+// rol → 403. Solo entran aquí las acciones de Planeación; las de los demás
+// roles están en ROLES_CON_SESION.
 const PERMISOS_POR_ACCION = {
   obtenerPedidosPlaneacion: ["planeacion"],
   obtenerClientesPlaneacion: ["planeacion"],
@@ -57,6 +57,33 @@ const PERMISOS_POR_ACCION = {
   recalcularEstandarRegistros: ["planeacion"],
   obtenerProcesosRegistrosPedido: ["planeacion"],
   moverRegistrosProceso: ["planeacion"],
+};
+
+// Corte del login (C1): roles que pueden llamar el resto de acciones no
+// públicas. A diferencia de PERMISOS_POR_ACCION, en mixto solo se aplica a
+// las peticiones con sesión: una página vieja en caché, sin cookie, sigue
+// pasando y deja "sin sesión:" en los logs. En estricto todas traen sesión.
+// Con sesión, una acción que no esté en ninguno de los dos mapas se rechaza.
+const ROLES_CON_SESION = {
+  sesionActual: ["operario", "supervisor", "planeacion"],
+  getProcesos: ["operario", "supervisor"],
+  getSupervisoresData: ["operario", "supervisor"],
+  obtenerDatosValidacion: ["operario", "supervisor"],
+  obtenerControlTiempos: ["operario", "supervisor"],
+  buscarOperarioPorCedula: ["operario"],
+  submitRegistroOperario: ["operario"],
+  getOperariosData: ["supervisor"],
+  getClientes: ["supervisor"],
+  obtenerResumenPedido: ["supervisor"],
+  obtenerRegistrosParaEditar: ["supervisor"],
+  obtenerSeguimientoPaquetes: ["supervisor"],
+  obtenerDetalleSeguimientoPedido: ["supervisor"],
+  submitRegistro: ["supervisor"],
+  justificarPedido: ["supervisor"],
+  editarRegistro: ["supervisor"],
+  anularRegistro: ["supervisor"],
+  reactivarRegistro: ["supervisor"],
+  eliminarRegistro: ["supervisor"],
 };
 
 const manejador = {
@@ -175,7 +202,15 @@ const manejador = {
         }
       }
 
-      if (rolesPermitidos && !rolesPermitidos.includes(sesion.rol)) {
+      // Con sesión, toda acción no pública tiene que estar en uno de los dos
+      // mapas. Sin sesión solo llega aquí lo que el modo mixto deja pasar.
+      let rolesAccion = rolesPermitidos;
+      if (!rolesAccion && sesion) {
+        rolesAccion = Object.hasOwn(ROLES_CON_SESION, action)
+          ? ROLES_CON_SESION[action]
+          : [];
+      }
+      if (rolesAccion && !rolesAccion.includes(sesion.rol)) {
         console.warn("sin permiso: " + action + " (rol " + sesion.rol + ")");
         return json(
           { success: false, message: "No tienes permiso para esta acción." },

@@ -100,8 +100,11 @@ export const accionesLectura = {
     return { success: true, data: results.map((r) => r.cliente) };
   },
 
-  async buscarOperarioPorCedula(datos, env) {
-    const cedula = String(datos.cedula || "").trim();
+  // Con sesión (solo la de operario llega aquí, ver ROLES_CON_SESION) la
+  // cédula es la de la sesión y la del navegador no cuenta. Sin sesión (modo
+  // mixto, página vieja en caché), la del formulario como antes.
+  async buscarOperarioPorCedula(datos, env, ctx, ip, sesion) {
+    const cedula = sesion ? sesion.cedula : String(datos.cedula || "").trim();
     if (!cedula) return { success: false, message: "Falta la cédula." };
 
     const { fecha: fechaHoy, hora } = _ahoraBogota();
@@ -477,9 +480,14 @@ export const accionesLectura = {
     };
   },
 
-  async obtenerControlTiempos(datos, env) {
-    const esAdmin = datos.admin === true;
-    const cedula = String(datos.cedula || "").trim();
+  // Con sesión, la vista sale del rol y el operario solo ve su cédula; sin
+  // sesión (modo mixto, página vieja), lo que mande el navegador como antes.
+  async obtenerControlTiempos(datos, env, ctx, ip, sesion) {
+    const esAdmin = sesion ? sesion.rol === "supervisor" : datos.admin === true;
+    const cedula =
+      sesion && sesion.rol === "operario"
+        ? sesion.cedula
+        : String(datos.cedula || "").trim();
     if (!cedula && !esAdmin)
       return { success: false, message: "Falta la cédula." };
 

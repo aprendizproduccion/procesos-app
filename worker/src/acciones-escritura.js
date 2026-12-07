@@ -47,6 +47,13 @@ import {
 const MSG_UNIDADES_ENTERAS =
   "Las unidades deben ser un número entero, sin puntos, comas ni decimales (ej: 29530).";
 
+// Nombre de quien hace el cambio: con sesión, el de la sesión; sin ella (modo
+// mixto, página vieja en caché), el que se escribió en el formulario.
+function _nombreAutor(sesion, valorFormulario) {
+  if (sesion && sesion.nombre) return String(sesion.nombre).trim();
+  return String(valorFormulario || "").trim();
+}
+
 // Reparte un entero entre n operarios sin decimales: todos reciben la parte
 // entera y el sobrante se reparte de a 1 entre los primeros de la lista
 // (ej: 287 / 12 → once de 24 y uno de 23). Nadie le lleva más de 1 unidad
@@ -414,8 +421,14 @@ export const accionesEscritura = {
     }
   },
 
-  async submitRegistroOperario(payload, env, ctx) {
+  async submitRegistroOperario(payload, env, ctx, ip, sesion) {
     const { fecha: fechaHoy, hora } = _ahoraBogota();
+    // Con sesión (solo la de operario llega aquí) la cédula es la de la
+    // sesión: nadie registra a nombre de otro. Sin sesión (modo mixto, página
+    // vieja), la del formulario como antes.
+    const cedulaOperario = sesion
+      ? sesion.cedula
+      : String(payload.cedula || "").trim();
     // Las horas salían del payload y eran lo que distinguía dos envíos
     // legítimos iguales. Al salir de ahí, la huella necesita otro
     // diferenciador: el idEnvio del formulario, con la hora como respaldo
@@ -426,6 +439,7 @@ export const accionesEscritura = {
     // crear un segundo registro.
     const huella = await _huellaPayload("submitRegistroOperario", {
       ...payload,
+      cedula: cedulaOperario,
       horaCaptura: undefined,
       _nonce: payload.idEnvio || hora,
     });
@@ -442,7 +456,7 @@ export const accionesEscritura = {
     let reservaAplicada = null;
 
     try {
-      const cedula = String(payload.cedula || "").trim();
+      const cedula = cedulaOperario;
       if (!cedula) throw new Error("Falta la cédula del operario.");
 
       const operarioMatch = await env.DB.prepare(
@@ -784,7 +798,7 @@ export const accionesEscritura = {
   // si el faltante de algún EAN cambió, su INSERT lleva faltante NULL, choca
   // con el NOT NULL y D1 deshace el batch completo. Cierran todos o ninguno.
   // justificaciones.supernumerario guarda a quien justificó ("Justificado por").
-  async justificarPedido(payload, env, ctx) {
+  async justificarPedido(payload, env, ctx, ip, sesion) {
     const huella = await _huellaPayload("justificarPedido", payload);
     const chequeo = await _chequearIdempotencia(env, huella);
     if (chequeo.duplicado) return chequeo.respuesta;
@@ -799,7 +813,7 @@ export const accionesEscritura = {
     try {
       const pedido = await _resolverPedido(env, payload.pedido);
       const motivo = String(payload.motivo || "").trim();
-      const justificadoPor = String(payload.justificadoPor || "").trim();
+      const justificadoPor = _nombreAutor(sesion, payload.justificadoPor);
       const faltanteEsperado =
         Math.round(Number(payload.faltanteEsperado) * 100) / 100;
 
@@ -939,7 +953,7 @@ export const accionesEscritura = {
     }
   },
 
-  async editarRegistro(payload, env, ctx) {
+  async editarRegistro(payload, env, ctx, ip, sesion) {
     const id = Number(payload.id);
     if (!Number.isInteger(id) || id <= 0)
       throw new Error("Falta el ID del registro a editar.");
@@ -947,7 +961,7 @@ export const accionesEscritura = {
     const motivo = String(payload.motivo || "").trim();
     if (!motivo) throw new Error("Debes indicar el motivo de la edición.");
 
-    const editadoPor = String(payload.editadoPor || "").trim();
+    const editadoPor = _nombreAutor(sesion, payload.editadoPor);
     if (!editadoPor) throw new Error("Falta el nombre de quien edita.");
 
     const actual = await env.DB.prepare(
@@ -1197,7 +1211,7 @@ export const accionesEscritura = {
     };
   },
 
-  async anularRegistro(payload, env, ctx) {
+  async anularRegistro(payload, env, ctx, ip, sesion) {
     const id = Number(payload.id);
     if (!Number.isInteger(id) || id <= 0)
       throw new Error("Falta el ID del registro a anular.");
@@ -1205,7 +1219,7 @@ export const accionesEscritura = {
     const motivo = String(payload.motivo || "").trim();
     if (!motivo) throw new Error("Debes indicar el motivo de la anulación.");
 
-    const anuladoPor = String(payload.anuladoPor || "").trim();
+    const anuladoPor = _nombreAutor(sesion, payload.anuladoPor);
     if (!anuladoPor) throw new Error("Falta el nombre de quien anula.");
 
     const actual = await env.DB.prepare(
@@ -1265,7 +1279,7 @@ export const accionesEscritura = {
     return { success: true, id, pedidoCompleto, cadenaAjustada };
   },
 
-  async reactivarRegistro(payload, env, ctx) {
+  async reactivarRegistro(payload, env, ctx, ip, sesion) {
     const id = Number(payload.id);
     if (!Number.isInteger(id) || id <= 0)
       throw new Error("Falta el ID del registro a reactivar.");
@@ -1273,7 +1287,7 @@ export const accionesEscritura = {
     const motivo = String(payload.motivo || "").trim();
     if (!motivo) throw new Error("Debes indicar el motivo de la reactivación.");
 
-    const reactivadoPor = String(payload.reactivadoPor || "").trim();
+    const reactivadoPor = _nombreAutor(sesion, payload.reactivadoPor);
     if (!reactivadoPor) throw new Error("Falta el nombre de quien reactiva.");
 
     const actual = await env.DB.prepare(
