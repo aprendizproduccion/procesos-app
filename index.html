@@ -1038,6 +1038,27 @@
         text-align: center;
       }
 
+      /* Registro del operario (pendiente 20): la persona sale de la sesión y
+         se muestra en pequeño; "Marcar tiempo" va centrado bajo las horas. */
+      .op-identidad {
+        font-size: var(--gv-cuerpo-sm);
+        color: var(--gv-texto-suave);
+        margin-bottom: 14px;
+      }
+      .op-identidad strong {
+        color: var(--gv-jet);
+      }
+      .op-marcar {
+        display: flex;
+        justify-content: center;
+        margin: -4px 0 14px;
+      }
+      .op-marcar .btn-submit {
+        width: auto;
+        min-width: 220px;
+        margin-top: 0;
+      }
+
       .modal-overlay {
         display: none;
         position: fixed;
@@ -1996,18 +2017,13 @@
               >
                 —
               </div>
-              <label>Justificado por (obligatorio)</label>
-              <input
-                id="segJustPor"
-                placeholder="Quién hace la justificación"
-                autocomplete="off"
-              />
               <label>Motivo (obligatorio)</label>
               <textarea
                 id="segJustMotivo"
                 rows="2"
                 placeholder="Ej: material dañado, unidades faltantes, etc."
               ></textarea>
+              <p class="hint registra-como"></p>
               <div id="segJustAlerta"></div>
               <button
                 type="button"
@@ -3148,21 +3164,7 @@
       <h1>Registro de Producción</h1>
       <div id="avisoBorradorOperario"></div>
 
-      <label>Cédula</label>
-      <div class="add-row" style="margin-bottom: 14px">
-        <input
-          id="opCedula"
-          placeholder="Escanea o escribe tu cédula"
-          autocomplete="off"
-          enterkeyhint="done"
-        />
-        <button type="button" onclick="confirmarCedula()">Confirmar</button>
-      </div>
-      <div
-        id="opNombreConfirmado"
-        class="ean-confirmado"
-        style="display: none"
-      ></div>
+      <div id="opIdentidad" class="op-identidad"></div>
       <div id="opAlertaCedula"></div>
 
       <div class="row2">
@@ -3266,6 +3268,16 @@
             —
           </div>
         </div>
+      </div>
+      <div class="op-marcar">
+        <button
+          type="button"
+          id="opBtnMarcar"
+          class="btn-submit btn-gv-oscuro"
+          onclick="marcarTiempoOperario()"
+        >
+          Marcar tiempo
+        </button>
       </div>
       <div id="opAlertaHoras"></div>
 
@@ -3442,12 +3454,7 @@
             rows="2"
             placeholder="Ej: el operario ingresó unidades de más por error de digitación"
           ></textarea>
-          <label>Tu nombre (obligatorio)</label>
-          <input
-            id="editEditadoPor"
-            placeholder="Quién hace este cambio"
-            autocomplete="off"
-          />
+          <p class="hint registra-como" style="margin-top: 0"></p>
         </div>
         <div class="row2" style="margin-top: 14px">
           <button
@@ -3504,12 +3511,7 @@
           rows="2"
           placeholder="Ej: unidades ingresadas por error"
         ></textarea>
-        <label>Tu nombre (obligatorio)</label>
-        <input
-          id="motivoAccionNombre"
-          placeholder="Quién hace este cambio"
-          autocomplete="off"
-        />
+        <p class="hint registra-como" style="margin-top: 0"></p>
         <div class="row2" style="margin-top: 8px">
           <button
             type="button"
@@ -4159,9 +4161,10 @@
       }
 
       let rolActual = null;
-      // Nombre de quien inició sesión con cédula (hoy solo Planeación). Es solo
-      // para la interfaz: la sesión real es la cookie rp_ses.
+      // Nombre y cédula de quien inició sesión. Son solo para la interfaz: la
+      // sesión real es la cookie rp_ses y el Worker toma la identidad de ahí.
       let nombreSesion = "";
+      let cedulaSesion = "";
       let loginCedulaConfirmada = "";
       let loginConsultaCedula = 0; // descarta respuestas viejas de nombrePorCedula
 
@@ -4170,18 +4173,27 @@
 
       // duracionSeg viene del servidor en el login con cédula: así rp_sesion
       // vence junto con la cookie. Sin ella, 8 h como siempre.
-      function guardarSesion(rol, nombre, duracionSeg) {
+      function guardarSesion(rol, nombre, duracionSeg, cedula) {
         const ms = duracionSeg > 0 ? duracionSeg * 1000 : SESION_DURACION_MS;
         const datos = { rol, expira: Date.now() + ms };
         if (nombre) datos.nombre = nombre;
+        if (cedula) datos.cedula = cedula;
         localStorage.setItem("rp_sesion", JSON.stringify(datos));
       }
 
       function _restaurarSesionGuardada() {
         try {
           const guardado = JSON.parse(localStorage.getItem("rp_sesion"));
-          if (guardado && guardado.rol && guardado.expira > Date.now()) {
-            nombreSesion = guardado.nombre || "";
+          // Las sesiones de antes del corte del login no traen nombre ni
+          // tienen cookie: se descartan para que la persona entre con su cédula.
+          if (
+            guardado &&
+            guardado.rol &&
+            guardado.nombre &&
+            guardado.expira > Date.now()
+          ) {
+            nombreSesion = guardado.nombre;
+            cedulaSesion = guardado.cedula || "";
             return guardado.rol;
           }
         } catch (e) {}
@@ -4210,21 +4222,30 @@
         _pintarNombreSesion();
       }
 
+      // También "Se registrará como" en editar, anular, reactivar y justificar:
+      // el Worker guarda el nombre de la sesión, no uno escrito a mano.
       function _pintarNombreSesion() {
         const el = document.getElementById("dashboardNombreSesion");
         el.textContent = nombreSesion ? "Sesión de " + nombreSesion : "";
         el.style.display = nombreSesion ? "" : "none";
+        document.querySelectorAll(".registra-como").forEach(function (p) {
+          p.textContent = nombreSesion
+            ? "Se registrará como: " + nombreSesion
+            : "";
+        });
       }
 
       // rp_sesion solo recuerda la interfaz. Al recargar se confirma con el
       // servidor que la cookie sigue viva; si no, de vuelta al login.
-      function _verificarSesionPlaneacion() {
+      function _verificarSesionGuardada() {
+        const rolEsperado = rolActual;
         llamarAPI("sesionActual", {})
           .then(function (res) {
             if (res.sesionVencida) return; // ya lo atendió alVencerSesion
-            if (rolActual !== "planeacion") return; // ya salió de la sesión
-            if (res.success && res.rol === "planeacion") {
+            if (rolActual !== rolEsperado) return; // ya salió de la sesión
+            if (res.success && res.rol === rolEsperado) {
               nombreSesion = res.nombre || nombreSesion;
+              cedulaSesion = res.cedula || cedulaSesion;
               _pintarNombreSesion();
               return;
             }
@@ -4243,7 +4264,7 @@
       if (_rolRestaurado) {
         rolActual = _rolRestaurado;
         _mostrarDashboardTrasLogin();
-        if (rolActual === "planeacion") _verificarSesionPlaneacion();
+        _verificarSesionGuardada();
       }
 
       // ---------------- BORRADOR DE FORMULARIO (localStorage) ----------------
@@ -4259,7 +4280,6 @@
         "observaciones",
       ];
       const CAMPOS_BORRADOR_OPERARIO = [
-        "opCedula",
         "opPedido",
         "opProceso",
         "opUnidades",
@@ -4388,35 +4408,18 @@
         },
       );
 
-      // Planeación entra con cédula → nombre → contraseña. Administrativo y
-      // Operativo siguen con el login de siempre hasta el corte.
+      // Los tres roles entran con cédula → nombre. Administrativo y Planeación
+      // escriben además su contraseña; el operario entra solo con su cédula.
       function seleccionarRol(rol) {
         rolActual = rol;
-        const conCedula = rol === "planeacion";
         _reiniciarPasoCedulaLogin();
         document.getElementById("loginCedula").value = "";
         document.getElementById("loginBotones").style.display = "none";
         document.getElementById("loginPasswordBox").style.display = "block";
-        document.getElementById("loginCedulaWrap").style.display = conCedula
-          ? "block"
-          : "none";
-        document.getElementById("loginPasswordFieldWrap").style.display =
-          rol === "supervisor" ? "block" : "none";
-        document.getElementById("loginRolLabel").textContent =
-          rol === "supervisor"
-            ? "Contraseña de Administrativo"
-            : conCedula
-              ? "Contraseña"
-              : "";
-        document.getElementById("loginPassword").value = "";
+        document.getElementById("loginCedulaWrap").style.display = "block";
+        document.getElementById("loginRolLabel").textContent = "Contraseña";
         document.getElementById("loginError").innerHTML = "";
-        // Planeación no puede entrar hasta confirmar su cédula.
-        document.getElementById("btnEnviarLogin").disabled = conCedula;
-        if (rol === "supervisor") {
-          document.getElementById("loginPassword").focus();
-        } else if (conCedula) {
-          document.getElementById("loginCedula").focus();
-        }
+        document.getElementById("loginCedula").focus();
       }
 
       // Los botones de rol nacen deshabilitados en el HTML: un toque antes de
@@ -4426,19 +4429,18 @@
         .querySelectorAll("#loginBotones button")
         .forEach((b) => (b.disabled = false));
 
-      // Vuelve al primer paso de Planeación: sin nombre ni contraseña a la vista.
+      // Vuelve al primer paso del login: sin nombre ni contraseña a la vista,
+      // y nadie entra hasta confirmar su cédula.
       function _reiniciarPasoCedulaLogin() {
         loginCedulaConfirmada = "";
         loginConsultaCedula++;
         const nombre = document.getElementById("loginNombre");
         nombre.textContent = "";
         nombre.style.display = "none";
-        if (rolActual === "planeacion") {
-          document.getElementById("loginPasswordFieldWrap").style.display =
-            "none";
-          document.getElementById("loginPassword").value = "";
-          document.getElementById("btnEnviarLogin").disabled = true;
-        }
+        document.getElementById("loginPasswordFieldWrap").style.display =
+          "none";
+        document.getElementById("loginPassword").value = "";
+        document.getElementById("btnEnviarLogin").disabled = true;
       }
 
       function confirmarCedulaLogin() {
@@ -4460,10 +4462,14 @@
             const nombre = document.getElementById("loginNombre");
             nombre.textContent = res.nombre;
             nombre.style.display = "block";
+            // El operario ve su nombre y entra con "Entrar", sin contraseña.
+            const conClave = rolActual !== "operario";
             document.getElementById("loginPasswordFieldWrap").style.display =
-              "block";
-            document.getElementById("btnEnviarLogin").disabled = false;
-            document.getElementById("loginPassword").focus();
+              conClave ? "block" : "none";
+            const btnEntrar = document.getElementById("btnEnviarLogin");
+            btnEntrar.disabled = false;
+            if (conClave) document.getElementById("loginPassword").focus();
+            else btnEntrar.focus();
           })
           .catch(function (err) {
             if (consulta !== loginConsultaCedula) return;
@@ -4490,7 +4496,12 @@
         .addEventListener("keydown", function (e) {
           if (e.key === "Enter") {
             e.preventDefault();
-            confirmarCedulaLogin();
+            // Operario con su nombre ya a la vista: el segundo Enter entra.
+            const yaConfirmada =
+              loginCedulaConfirmada &&
+              this.value.trim() === loginCedulaConfirmada;
+            if (rolActual === "operario" && yaConfirmada) enviarLogin();
+            else confirmarCedulaLogin();
           }
         });
 
@@ -4505,7 +4516,10 @@
         document.getElementById("vistaDashboard").style.display = "none";
         if (rolActual === "operario") {
           document.getElementById("vistaOperario").style.display = "block";
-          if (opCedulaConfirmada) _iniciarRelojHoraFin();
+          // La fecha de la jornada y la hora de inicio se ven desde que se
+          // abre el formulario; la hora fin, al tocar "Marcar tiempo".
+          _pintarIdentidadOperario();
+          _consultarJornadaOperario(false);
         } else {
           document.getElementById("vistaPrincipal").style.display = "block";
         }
@@ -4673,8 +4687,11 @@
           ? "none"
           : "";
 
+        // El operario solo ve lo suyo (el Worker usa la cédula de la sesión):
+        // el campo queda con su cédula y sin editar.
         const campoCedula = document.getElementById("ctCedulaInput");
-        campoCedula.value = "";
+        campoCedula.value = esAdmin ? "" : cedulaSesion;
+        campoCedula.readOnly = !esAdmin;
         campoCedula.placeholder = esAdmin
           ? "Cédula (opcional)"
           : "Escanea o escribe tu cédula";
@@ -4705,8 +4722,9 @@
         document.getElementById("ctBody").innerHTML = "";
         document.getElementById("panelFiltrosControl").hidden = true;
         renderFiltros("control");
-        // El administrador entra viendo el día completo, sin pulsar Buscar.
-        if (esAdmin) buscarControlTiempos();
+        // Entra viendo el día sin pulsar Buscar: el administrador, el día
+        // completo; el operario, sus registros (cédula de la sesión).
+        buscarControlTiempos();
       }
 
       // ---------------- FILTROS COMPACTOS (barra + chips + panel) ----------------
@@ -5774,7 +5792,6 @@
         segJustPedido = "";
         segJustFaltante = 0;
         bloque.style.display = "none";
-        document.getElementById("segJustPor").value = "";
         document.getElementById("segJustMotivo").value = "";
         document.getElementById("segJustAlerta").innerHTML = "";
         document.getElementById("btnSegJustificar").disabled = false;
@@ -5808,15 +5825,7 @@
         if (segJustEnCurso || !segJustPedido || segJustFaltante <= 0) return;
         const alerta = document.getElementById("segJustAlerta");
         alerta.innerHTML = "";
-        const justificadoPor = document
-          .getElementById("segJustPor")
-          .value.trim();
         const motivo = document.getElementById("segJustMotivo").value.trim();
-        if (!justificadoPor) {
-          alerta.innerHTML =
-            '<div class="msg err">Escribe quién hace la justificación.</div>';
-          return;
-        }
         if (!motivo) {
           alerta.innerHTML =
             '<div class="msg err">Escribe el motivo de la justificación.</div>';
@@ -5825,7 +5834,7 @@
         segJustPayloadPendiente = {
           pedido: segJustPedido,
           motivo: motivo,
-          justificadoPor: justificadoPor,
+          justificadoPor: nombreSesion,
           faltanteEsperado: segJustFaltante,
         };
         document.getElementById(
@@ -6064,7 +6073,6 @@
         }).format(new Date());
         campoFechaEdit.value = registro.fecha || "";
         document.getElementById("editMotivo").value = "";
-        document.getElementById("editEditadoPor").value = "";
 
         snapshotFormularioEdicion = _capturarSnapshotEdicion();
         document.getElementById("modalEditarRegistro").classList.add("visible");
@@ -6087,7 +6095,6 @@
             .value,
           observaciones: document.getElementById("editObservaciones").value,
           motivo: document.getElementById("editMotivo").value,
-          editadoPor: document.getElementById("editEditadoPor").value,
         });
       }
 
@@ -6134,13 +6141,6 @@
         if (!motivo) {
           alertaDiv.innerHTML =
             '<div class="msg err">Indica el motivo de la edición.</div>';
-          return;
-        }
-        const editadoPor = document
-          .getElementById("editEditadoPor")
-          .value.trim();
-        if (!editadoPor) {
-          alertaDiv.innerHTML = '<div class="msg err">Indica tu nombre.</div>';
           return;
         }
         const fechaEdit = document.getElementById("editFecha").value;
@@ -6245,7 +6245,7 @@
             .getElementById("editObservaciones")
             .value.trim(),
           motivo: motivo,
-          editadoPor: editadoPor,
+          editadoPor: nombreSesion,
         };
 
         llamarAPI("editarRegistro", payload)
@@ -6285,7 +6285,6 @@
         idRegistroAccion = id;
         tipoAccionPendiente = "anular";
         document.getElementById("motivoAccionTexto").value = "";
-        document.getElementById("motivoAccionNombre").value = "";
         document.getElementById("motivoAccionAlerta").innerHTML = "";
         const titulo = document.getElementById("modalMotivoAccionTitulo");
         titulo.textContent = "Anular registro";
@@ -6300,7 +6299,6 @@
         idRegistroAccion = id;
         tipoAccionPendiente = "reactivar";
         document.getElementById("motivoAccionTexto").value = "";
-        document.getElementById("motivoAccionNombre").value = "";
         document.getElementById("motivoAccionAlerta").innerHTML = "";
         const titulo = document.getElementById("modalMotivoAccionTitulo");
         titulo.textContent = "Reactivar registro";
@@ -6332,13 +6330,6 @@
           alertaDiv.innerHTML = '<div class="msg err">Indica el motivo.</div>';
           return;
         }
-        const nombre = document
-          .getElementById("motivoAccionNombre")
-          .value.trim();
-        if (!nombre) {
-          alertaDiv.innerHTML = '<div class="msg err">Indica tu nombre.</div>';
-          return;
-        }
 
         accionEnCurso = true;
         const btn = document.getElementById("btnConfirmarMotivoAccion");
@@ -6352,9 +6343,9 @@
             : "reactivarRegistro";
         const payload = { id: idRegistroAccion, motivo: motivo };
         if (tipoAccionPendiente === "anular") {
-          payload.anuladoPor = nombre;
+          payload.anuladoPor = nombreSesion;
         } else {
-          payload.reactivadoPor = nombre;
+          payload.reactivadoPor = nombreSesion;
         }
 
         llamarAPI(accion, payload)
@@ -6583,7 +6574,6 @@
           "observaciones",
           "operarioInput",
           "equipoSelect",
-          "opCedula",
           "opCoordinador",
           "opSupernumerario",
           "opPedido",
@@ -6610,7 +6600,7 @@
           "alertaCantidad",
           "resultado",
 
-          "opNombreConfirmado",
+          "opIdentidad",
           "opAlertaCedula",
           "opEanConfirmado",
           "opAlertaEan",
@@ -6629,7 +6619,6 @@
           "eanConfirmado",
           "opEanConfirmado",
           "previewCard",
-          "opNombreConfirmado",
           "loginPasswordBox",
           "loginCedulaWrap",
           "btnLinkProceso",
@@ -6693,6 +6682,7 @@
         _pintarHorasOperario();
         _reiniciarPasoCedulaLogin();
         nombreSesion = "";
+        cedulaSesion = "";
         _pintarNombreSesion();
         localStorage.removeItem("rp_sesion");
         operarios = [];
@@ -6708,21 +6698,29 @@
         const clave = conClave
           ? document.getElementById("loginPassword").value
           : "";
+        if (!loginCedulaConfirmada) return;
         if (conClave && !clave) return;
-        if (rolActual === "planeacion" && !loginCedulaConfirmada) return;
         const btn = document.getElementById("btnEnviarLogin");
         if (btn.disabled) return; // evita doble envío (doble Enter/tap en móvil)
         const textoOriginal = btn.innerHTML;
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner"></span>';
-        const datosLogin = { rol: rolActual, password: clave };
-        if (rolActual === "planeacion")
-          datosLogin.cedula = loginCedulaConfirmada;
+        const datosLogin = {
+          rol: rolActual,
+          cedula: loginCedulaConfirmada,
+          password: clave,
+        };
         llamarAPI("validarLogin", datosLogin)
           .then(function (res) {
             if (res.success) {
-              nombreSesion = rolActual === "planeacion" ? res.nombre || "" : "";
-              guardarSesion(rolActual, nombreSesion, res.duracion);
+              nombreSesion = res.nombre || "";
+              cedulaSesion = res.cedula || loginCedulaConfirmada;
+              guardarSesion(
+                rolActual,
+                nombreSesion,
+                res.duracion,
+                cedulaSesion,
+              );
               document.getElementById("loginPassword").value = "";
               _mostrarDashboardTrasLogin();
               // Con Planeación restaurada la carga inicial de catálogos se omitió:
@@ -7453,6 +7451,10 @@
 
       // Orquestador: guarda de modal abierto + tope de frecuencia.
       function refrescarCatalogos(forzar) {
+        // Sin sesión (pantalla de login) no se pide nada: en modo estricto el
+        // Worker respondería 401 y saldría el aviso de sesión vencida. La
+        // carga se hace al entrar (ver enviarLogin).
+        if (!rolActual) return Promise.resolve(false);
         // Planeación no usa procesos, supervisores ni operarios: sus módulos
         // cargan sus propios datos.
         if (rolActual === "planeacion") return Promise.resolve(false);
@@ -8176,8 +8178,7 @@
         document.getElementById("modalAviso").classList.remove("visible");
       }
 
-      // La llama api.js cuando el servidor responde sesionVencida. Hasta el
-      // corte solo puede pasarle a Planeación (los demás no tienen cookie).
+      // La llama api.js cuando el servidor responde sesionVencida.
       function alVencerSesion(mensaje) {
         volverALogin();
         mostrarModalAviso(
@@ -14194,14 +14195,14 @@
 
       function _mensajeHorasInvalidas(bruta) {
         if (bruta === null)
-          return "No se pudo calcular tu hora de inicio. Vuelve a confirmar tu cédula.";
+          return "No se pudo calcular tu hora de inicio. Toca Marcar tiempo de nuevo.";
         if (bruta >= -DESFASE_RELOJ_MAX_MIN)
           return (
             "Tu hora fin (" +
             opHoraCaptura +
             ") quedó antes de tu hora de inicio (" +
             opHoraInicioCadena +
-            "). Vuelve a confirmar tu cédula para tomar la hora de nuevo."
+            "). Vuelve a tocar Marcar tiempo para tomar la hora de nuevo."
           );
         return (
           "Tu hora de inicio quedó en " +
@@ -14309,7 +14310,7 @@
         }
         if (!opHoraCaptura) {
           alerta.innerHTML =
-            '<div class="msg info">Al terminar el trabajo, toca Confirmar en tu cédula para tomar la hora fin.</div>';
+            '<div class="msg info">Al terminar el trabajo, toca Marcar tiempo para tomar la hora fin.</div>';
           btn.disabled = true;
           return;
         }
@@ -14317,7 +14318,7 @@
           alerta.innerHTML =
             '<div class="msg warn">Pasaron más de ' +
             VIGENCIA_CAPTURA_MIN +
-            " minutos desde que confirmaste tu cédula. Vuelve a confirmarla para tomar la hora fin.</div>";
+            " minutos desde que marcaste el tiempo. Vuelve a tocar Marcar tiempo para tomar la hora fin.</div>";
           btn.disabled = true;
           return;
         }
@@ -14341,7 +14342,7 @@
           // Sale también justo después de un envío correcto: es una espera
           // normal de menos de un minuto, no un error.
           alerta.innerHTML =
-            '<div class="msg warn">Tu hora fin quedó igual a tu hora de inicio. Espera a que cambie el minuto y vuelve a confirmar tu cédula.</div>';
+            '<div class="msg warn">Tu hora fin quedó igual a tu hora de inicio. Espera a que cambie el minuto y vuelve a tocar Marcar tiempo.</div>';
           btn.disabled = true;
         } else if (suplemento > bruta) {
           alerta.innerHTML = `<div class="msg err">El suplemento (${suplemento} min) no puede ser mayor al tiempo trabajado (${bruta} min).</div>`;
@@ -14356,39 +14357,33 @@
         }
       }
 
-      function confirmarCedula() {
-        const valor = document.getElementById("opCedula").value.trim();
-        if (!valor) return;
-        if (cedulaEnvioEnCurso) return; // evita doble envío (doble Enter/tap en móvil)
+      // Pendiente 20: la persona sale de la sesión. Al abrir el formulario se
+      // leen la fecha de la jornada y la hora de inicio (marcar = false); al
+      // tocar "Marcar tiempo" se toma además la hora fin, que da el servidor y
+      // queda fija VIGENCIA_CAPTURA_MIN. Tocarlo otra vez reemplaza la hora
+      // marcada y vuelve a leer la hora de inicio.
+      function _pintarIdentidadOperario() {
+        const nombre = opNombreOperario || nombreSesion;
+        document.getElementById("opIdentidad").innerHTML = cedulaSesion
+          ? "CC " +
+            escapeHtml(cedulaSesion) +
+            " · <strong>" +
+            escapeHtml(nombre) +
+            "</strong>"
+          : "";
+      }
+
+      function _consultarJornadaOperario(marcar) {
+        if (cedulaEnvioEnCurso) return; // evita doble envío (doble tap en móvil)
         cedulaEnvioEnCurso = true;
-        llamarAPI("buscarOperarioPorCedula", { cedula: valor })
+        const btnMarcar = document.getElementById("opBtnMarcar");
+        btnMarcar.disabled = true;
+        // El Worker usa la cédula de la sesión; la del payload no cuenta.
+        llamarAPI("buscarOperarioPorCedula", { cedula: cedulaSesion })
           .then(function (res) {
+            if (res.sesionVencida) return; // ya lo atendió alVencerSesion
             const alertaDiv = document.getElementById("opAlertaCedula");
-            if (res.success) {
-              opNombreOperario = res.nombre;
-              opCedulaConfirmada = valor;
-              const confirmado = document.getElementById("opNombreConfirmado");
-              confirmado.textContent = res.nombre;
-              confirmado.style.display = "block";
-              alertaDiv.innerHTML = res.turnoConfigurado
-                ? ""
-                : '<div class="msg warn">No tienes turno configurado: tu hora de inicio arranca en 06:00. Avisa a tu supernumerario.</div>';
-              opFechaJornada = res.fechaJornada || "";
-              opPivoteJornada = res.pivoteJornada || "";
-              document.getElementById("opFecha").value =
-                opFechaJornada || _hoyBogotaCT();
-              opHoraInicioCadena = res.horaInicioPrevista || "";
-              // Hora fin congelada en el momento de confirmar. El respaldo con
-              // la hora local solo cubre un Worker sin desplegar todavía.
-              opHoraCaptura = res.horaCaptura || _horaBogotaAhora();
-              opHoraCapturaEn = Date.now();
-              // Tras una recarga, el reintento debe llevar la MISMA huella; si
-              // se genera un idEnvio nuevo, D1 lo toma como registro distinto
-              // y lo duplica en vez de devolver la respuesta guardada.
-              opIdEnvioActual = _restaurarIdEnvio();
-              _iniciarRelojHoraFin();
-            } else {
-              opNombreOperario = "";
+            if (!res.success) {
               opCedulaConfirmada = "";
               opHoraInicioCadena = "";
               opHoraCaptura = "";
@@ -14397,27 +14392,45 @@
               opPivoteJornada = "";
               _detenerRelojHoraFin();
               _pintarHorasOperario();
-              document.getElementById("opNombreConfirmado").style.display =
-                "none";
-              alertaDiv.innerHTML = `<div class="msg err">${res.message}</div>`;
+              alertaDiv.innerHTML = `<div class="msg err">${escapeHtml(res.message)}</div>`;
+              return;
             }
+            opNombreOperario = res.nombre;
+            opCedulaConfirmada = cedulaSesion;
+            _pintarIdentidadOperario();
+            alertaDiv.innerHTML = res.turnoConfigurado
+              ? ""
+              : '<div class="msg warn">No tienes turno configurado: tu hora de inicio arranca en 06:00. Avisa a tu supernumerario.</div>';
+            opFechaJornada = res.fechaJornada || "";
+            opPivoteJornada = res.pivoteJornada || "";
+            document.getElementById("opFecha").value =
+              opFechaJornada || _hoyBogotaCT();
+            opHoraInicioCadena = res.horaInicioPrevista || "";
+            if (marcar) {
+              // Hora fin congelada en el momento de marcar. El respaldo con la
+              // hora local solo cubre un Worker sin desplegar todavía.
+              opHoraCaptura = res.horaCaptura || _horaBogotaAhora();
+              opHoraCapturaEn = Date.now();
+              // Tras una recarga, el reintento debe llevar la MISMA huella; si
+              // se genera un idEnvio nuevo, D1 lo toma como registro distinto
+              // y lo duplica en vez de devolver la respuesta guardada.
+              opIdEnvioActual = _restaurarIdEnvio();
+            }
+            _iniciarRelojHoraFin();
           })
           .catch(function (err) {
             document.getElementById("opAlertaCedula").innerHTML =
-              `<div class="msg err">Error de conexión: ${err.message}</div>`;
+              `<div class="msg err">Error de conexión: ${escapeHtml(err.message)}</div>`;
           })
           .finally(function () {
             cedulaEnvioEnCurso = false;
+            btnMarcar.disabled = false;
           });
       }
-      document
-        .getElementById("opCedula")
-        .addEventListener("keydown", function (e) {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            confirmarCedula();
-          }
-        });
+
+      function marcarTiempoOperario() {
+        _consultarJornadaOperario(true);
+      }
 
       function filtrarProcesosOperarioPorPedido() {
         const pedidoVal = pedidoCanonico(
@@ -14540,23 +14553,21 @@
 
       function enviarOperario() {
         if (opEnvioRegistroEnCurso) return; // evita doble envío (doble Enter/tap en móvil)
-        if (!opCedulaConfirmada)
-          return mostrarMsgOperario("Confirma tu cédula primero.", false);
-        if (!opHoraInicioCadena)
+        if (!opCedulaConfirmada || !opHoraCaptura)
           return mostrarMsgOperario(
-            "No se pudo calcular tu hora de inicio. Vuelve a confirmar tu cédula.",
+            "Toca Marcar tiempo para tomar la hora fin.",
             false,
           );
-        if (!opHoraCaptura)
+        if (!opHoraInicioCadena)
           return mostrarMsgOperario(
-            "Toca Confirmar en tu cédula para tomar la hora fin.",
+            "No se pudo calcular tu hora de inicio. Toca Marcar tiempo de nuevo.",
             false,
           );
         if (_capturaVencida())
           return mostrarMsgOperario(
             "Pasaron más de " +
               VIGENCIA_CAPTURA_MIN +
-              " minutos desde que confirmaste tu cédula. Vuelve a confirmarla.",
+              " minutos desde que marcaste el tiempo. Vuelve a tocar Marcar tiempo.",
             false,
           );
         const opCodSobrantesResult =
@@ -14577,7 +14588,7 @@
           return mostrarMsgOperario(_mensajeHorasInvalidas(bruta), false);
         if (bruta === 0)
           return mostrarMsgOperario(
-            "Tu hora fin quedó igual a tu hora de inicio. Espera a que cambie el minuto y vuelve a confirmar tu cédula.",
+            "Tu hora fin quedó igual a tu hora de inicio. Espera a que cambie el minuto y vuelve a tocar Marcar tiempo.",
             false,
           );
         if (suplemento > bruta)
@@ -14694,7 +14705,7 @@
               _limpiarIdEnvio();
               if (res.horaFin) opHoraInicioCadena = res.horaFin;
               // La captura se gasta con el envío: el siguiente registro toma su
-              // hora fin al volver a tocar Confirmar en la cédula.
+              // hora fin al volver a tocar Marcar tiempo.
               opHoraCaptura = "";
               opHoraCapturaEn = 0;
               mostrarMsgOperario("Registro guardado correctamente", true);
@@ -14768,7 +14779,7 @@
         document.getElementById("opFecha").value =
           opFechaJornada || _hoyBogotaCT();
         document.getElementById("opAlertaHoras").innerHTML = "";
-        // Cédula, coordinador y supernumerario se mantienen.
+        // Coordinador y supernumerario se mantienen.
       }
     </script>
   </body>

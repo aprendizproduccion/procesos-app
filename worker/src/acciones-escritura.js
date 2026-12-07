@@ -525,7 +525,7 @@ export const accionesEscritura = {
       );
       const tasaEstandar = procesoValidado.unidadesHora;
       const suplementoMin = Number(payload.suplementoMin) || 0;
-      // La hora fin es la que dio el servidor al confirmar la cédula
+      // La hora fin es la que dio el servidor al tocar "Marcar tiempo"
       // (payload.horaCaptura): lo que el operario tarda digitando no cuenta.
       // payload.horaInicio y payload.horaFin se siguen ignorando. Sin captura
       // válida (navegador con caché vieja) se usa la hora actual, como antes.
@@ -558,7 +558,7 @@ export const accionesEscritura = {
             horaFin +
             ") quedó antes de tu hora de inicio (" +
             horaInicio +
-            "). Vuelve a confirmar tu cédula; si sigue igual, pide a tu supernumerario que corrija tu último registro del día en Editar registros.",
+            "). Vuelve a tocar Marcar tiempo; si sigue igual, pide a tu supernumerario que corrija tu último registro del día en Editar registros.",
         );
       }
       // Mensaje propio: con horas encadenadas esto lo dispara un operario
@@ -567,7 +567,7 @@ export const accionesEscritura = {
         throw new Error(
           "Tu hora fin quedó igual a tu hora de inicio (" +
             horaInicio +
-            "). Espera a que cambie el minuto y vuelve a confirmar tu cédula.",
+            "). Espera a que cambie el minuto y vuelve a tocar Marcar tiempo.",
         );
       }
       // Sin piso de duración: con horas encadenadas el operario no elige la
@@ -698,7 +698,7 @@ export const accionesEscritura = {
         throw new Error(
           "Otro envío tuyo ocupó esta franja de tiempo justo antes (desde " +
             horaInicio +
-            "). Vuelve a confirmar tu cédula para tomar la hora nueva y envía otra vez.",
+            "). Vuelve a tocar Marcar tiempo para tomar la hora nueva y envía otra vez.",
         );
       }
       const idRegistro = insercion.meta.last_row_id;

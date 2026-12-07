@@ -132,7 +132,7 @@ export const accionesLectura = {
     }
 
     // horaInicioPrevista es vista previa (el servidor la recalcula al enviar);
-    // horaCaptura es la hora fin que se congela al confirmar la cédula.
+    // horaCaptura es la hora fin que se congela al tocar "Marcar tiempo".
     const ultimoFin = String(row.ultimoFin || "").trim();
     const turno = String(row.turno || "").trim();
     return {
