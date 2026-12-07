@@ -2069,15 +2069,21 @@
       </button>
       <h1>Control tiempos</h1>
       <div class="card">
-        <label>Cédula</label>
-        <div class="add-row filtro-principal">
-          <input
-            id="ctCedulaInput"
-            placeholder="Escanea o escribe tu cédula"
-            autocomplete="off"
-            enterkeyhint="search"
-          />
-          <button type="button" onclick="buscarControlTiempos()">Buscar</button>
+        <!-- Solo el administrador ve la cédula (filtro opcional); el operario
+             ve lo suyo con la cédula de la sesión y usa solo los filtros. -->
+        <div id="ctCedulaWrap">
+          <label>Cédula</label>
+          <div class="add-row filtro-principal">
+            <input
+              id="ctCedulaInput"
+              placeholder="Escanea o escribe tu cédula"
+              autocomplete="off"
+              enterkeyhint="search"
+            />
+            <button type="button" onclick="buscarControlTiempos()">
+              Buscar
+            </button>
+          </div>
         </div>
         <div class="filtros-bar">
           <button
@@ -4688,7 +4694,11 @@
           : "";
 
         // El operario solo ve lo suyo (el Worker usa la cédula de la sesión):
-        // el campo queda con su cédula y sin editar.
+        // la cédula y Buscar se ocultan, y el campo guarda su cédula para que
+        // los filtros sigan buscando igual.
+        document.getElementById("ctCedulaWrap").style.display = esAdmin
+          ? ""
+          : "none";
         const campoCedula = document.getElementById("ctCedulaInput");
         campoCedula.value = esAdmin ? "" : cedulaSesion;
         campoCedula.readOnly = !esAdmin;
