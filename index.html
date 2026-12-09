@@ -808,17 +808,20 @@
         /* Listas en cuadrícula; las acciones quedan alineadas abajo */
         body.pl-escritorio #plPedidosLista,
         body.pl-escritorio #plClientesLista,
+        body.pl-escritorio #plCatLista,
         body.pl-escritorio #plUsuariosLista,
         body.pl-escritorio #plProcesosLista {
           display: grid;
           grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
           gap: 12px;
         }
-        body.pl-escritorio #plClientesLista {
+        body.pl-escritorio #plClientesLista,
+        body.pl-escritorio #plCatLista {
           grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
         }
         body.pl-escritorio #plPedidosLista > .pl-tarjeta,
         body.pl-escritorio #plClientesLista > .pl-tarjeta,
+        body.pl-escritorio #plCatLista > .pl-tarjeta,
         body.pl-escritorio #plUsuariosLista > .pl-tarjeta,
         body.pl-escritorio #plProcesosLista > .pl-tarjeta {
           display: flex;
