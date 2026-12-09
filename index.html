@@ -10217,13 +10217,14 @@
         _pintarNumeroCp();
       }
 
-      function _inicialProcesoCp(nombre) {
-        const m = String(nombre || "")
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .toUpperCase()
-          .match(/[A-Z]/);
-        return m ? m[0] : "";
+      // Mismo criterio que _parteSublinea del Worker.
+      function _parteSublineaCp(nombre) {
+        return String(nombre || "")
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+          .join("");
       }
 
       function _pintarNumeroCp() {
@@ -10237,17 +10238,17 @@
           el.textContent = "—";
           return;
         }
-        const letras = cpProcesos
-          .filter((p) => Number(p.estandar) > 0)
-          .map((p) => _inicialProcesoCp(p.nombre))
-          .join("");
-        const base = unidades + (letras ? "-" + letras : "");
+        // Mismo criterio que _numeroAutomatico del Worker (09-12).
+        const base = [
+          String(unidades),
+          ...cpSublineas.slice(0, 2).map(_parteSublineaCp).filter(Boolean),
+        ].join("-");
         const existentes = new Set(
           plPedidos.map((p) => normalizarPedido(p.pedido)),
         );
         let numero = base;
         for (let n = 2; existentes.has(normalizarPedido(numero)); n++) {
-          numero = base + (letras ? "" : "-") + n;
+          numero = base + "-" + n;
         }
         el.textContent = numero;
       }
@@ -10277,6 +10278,7 @@
               })
               .join("")
           : '<span class="hint" style="margin: 0">Sin sublíneas todavía.</span>';
+        _pintarNumeroCp();
       }
 
       function agregarSublineaCrearPedido() {

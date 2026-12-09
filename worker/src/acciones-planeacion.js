@@ -98,15 +98,15 @@ async function _edicionHabilitada(env, claves) {
   }
 }
 
-// Inicial de un proceso para el número del pedido: primera letra A-Z del
-// nombre en mayúsculas y sin tildes ("Ñ" cuenta como "N").
-function _inicialProceso(nombre) {
-  const m = String(nombre || "")
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toUpperCase()
-    .match(/[A-Z]/);
-  return m ? m[0] : "";
+// Sublínea para el número del pedido: sin espacios, con cada palabra en
+// mayúscula inicial ("ropa interior" → "RopaInterior").
+function _parteSublinea(nombre) {
+  return String(nombre || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join("");
 }
 
 // Catálogo de procesos (F5): la tabla catalogo_procesos por su clave (nombre
@@ -188,18 +188,18 @@ async function _numerosExistentes(env) {
   return new Set(results.map((r) => _normalizarPedido(r.pedido)));
 }
 
-// Número automático: unidades + iniciales de los procesos con estándar (se
-// repiten si se repiten). Si ya existe, se agrega 2, 3... al final:
-// 2000-TE → 2000-TE2; sin letras, 2000 → 2000-2.
-function _numeroAutomatico(unidades, procesos, existentes) {
-  const letras = procesos
-    .filter((p) => p.estandar > 0)
-    .map((p) => _inicialProceso(p.nombre))
-    .join("");
-  const base = String(unidades) + (letras ? "-" + letras : "");
+// Número automático (09-12): unidades + las 2 primeras sublíneas, sin
+// espacios y separadas por guion: 2000-Dama-RopaInterior. Si ya existe, se
+// agrega -2, -3... al final: 2000-Dama → 2000-Dama-2.
+function _numeroAutomatico(unidades, sublineas, existentes) {
+  const partes = (sublineas || [])
+    .slice(0, 2)
+    .map(_parteSublinea)
+    .filter(Boolean);
+  const base = [String(unidades), ...partes].join("-");
   if (!existentes.has(_normalizarPedido(base))) return base;
   for (let n = 2; n < 1000; n++) {
-    const candidato = base + (letras ? "" : "-") + n;
+    const candidato = base + "-" + n;
     if (!existentes.has(_normalizarPedido(candidato))) return candidato;
   }
   throw new Error("No se pudo generar un número libre para el pedido.");
@@ -970,7 +970,7 @@ function _analizarCargaPedidos(texto, contexto, existentes) {
       fila.evento = datos.evento;
       fila.clasificacion = datos.clasificacion;
       fila.procesos = datos.procesos.map((p) => p.nombre);
-      fila.pedido = _numeroAutomatico(unidades, datos.procesos, numeros);
+      fila.pedido = _numeroAutomatico(unidades, datos.sublineas, numeros);
       numeros.add(_normalizarPedido(fila.pedido));
       // Fila igual a otra: se crean los dos, pero se avisa (puede ser un
       // pegado doble).
@@ -1555,7 +1555,7 @@ export const accionesPlaneacion = {
             );
           pedido = nombreInterna;
         } else {
-          pedido = _numeroAutomatico(unidades, procesos, existentes);
+          pedido = _numeroAutomatico(unidades, sublineas, existentes);
         }
 
         const despues = {
