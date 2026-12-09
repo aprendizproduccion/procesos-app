@@ -98,13 +98,16 @@ async function _edicionHabilitada(env, claves) {
   }
 }
 
-// Sublínea para el número del pedido: sin espacios, con cada palabra en
-// mayúscula inicial ("ropa interior" → "RopaInterior").
-function _parteSublinea(nombre) {
+// Cliente para el número del pedido (09-12): sus 2 primeras palabras, sin
+// espacios y con mayúscula inicial ("ALMACENES EXITO PPAL" → "ALMACENESEXITO",
+// "Falabella de colombia s.a." → "FalabellaDe"). Las "palabras" que son solo
+// signos (el "-" de "Alimentos Éxito - Hersheys") no cuentan.
+function _parteCliente(nombre) {
   return String(nombre || "")
     .trim()
     .split(/\s+/)
-    .filter(Boolean)
+    .filter((w) => /[\p{L}\p{N}]/u.test(w))
+    .slice(0, 2)
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join("");
 }
@@ -284,15 +287,13 @@ async function _numerosExistentes(env) {
   return new Set(results.map((r) => _normalizarPedido(r.pedido)));
 }
 
-// Número automático (09-12): unidades + las 2 primeras sublíneas, sin
-// espacios y separadas por guion: 2000-Dama-RopaInterior. Si ya existe, se
-// agrega -2, -3... al final: 2000-Dama → 2000-Dama-2.
-function _numeroAutomatico(unidades, sublineas, existentes) {
-  const partes = (sublineas || [])
-    .slice(0, 2)
-    .map(_parteSublinea)
-    .filter(Boolean);
-  const base = [String(unidades), ...partes].join("-");
+// Número automático (09-12): unidades + cliente (sus 2 primeras palabras),
+// separados por guion: 2000-ÉXITOTEXTIL. Si ya existe, se agrega -2, -3...
+// al final: 2000-ÉXITOTEXTIL → 2000-ÉXITOTEXTIL-2.
+function _numeroAutomatico(unidades, cliente, existentes) {
+  const base = [String(unidades), _parteCliente(cliente)]
+    .filter(Boolean)
+    .join("-");
   if (!existentes.has(_normalizarPedido(base))) return base;
   for (let n = 2; n < 1000; n++) {
     const candidato = base + "-" + n;
@@ -1068,7 +1069,7 @@ function _analizarCargaPedidos(texto, contexto, existentes) {
       fila.evento = datos.evento;
       fila.clasificacion = datos.clasificacion;
       fila.procesos = datos.procesos.map((p) => p.nombre);
-      fila.pedido = _numeroAutomatico(unidades, datos.sublineas, numeros);
+      fila.pedido = _numeroAutomatico(unidades, datos.cliente.nombre, numeros);
       numeros.add(_normalizarPedido(fila.pedido));
       // Fila igual a otra: se crean los dos, pero se avisa (puede ser un
       // pegado doble).
@@ -1645,7 +1646,7 @@ export const accionesPlaneacion = {
             );
           pedido = nombreInterna;
         } else {
-          pedido = _numeroAutomatico(unidades, sublineas, existentes);
+          pedido = _numeroAutomatico(unidades, cliente.nombre, existentes);
         }
 
         const despues = {

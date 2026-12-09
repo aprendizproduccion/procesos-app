@@ -2679,8 +2679,8 @@
             <div id="cpNumeroBloque" class="msg info">
               Número del pedido: <span id="cpNumero" class="cp-numero">—</span>
               <div class="hint" style="margin: 4px 0 0" id="cpNumeroHint">
-                Unidades y una letra por cada proceso con estándar. El sistema
-                lo confirma al crear.
+                Unidades y las 2 primeras palabras del cliente. El sistema lo
+                confirma al crear.
               </div>
             </div>
           </div>
@@ -10014,8 +10014,8 @@
 
       // ---- Crear pedido ----
       // El número lo genera el Worker; la vista previa repite la regla solo
-      // para mostrarlo (unidades + inicial de cada proceso con estándar, y 2,
-      // 3... si ya existe).
+      // para mostrarlo (unidades + 2 primeras palabras del cliente, y -2,
+      // -3... si ya existe).
       let cpDatos = null; // respuesta de obtenerFormularioPedido
       let cpTipo = "pedido";
       let cpSublineas = [];
@@ -10283,7 +10283,7 @@
           : "";
         document.getElementById("cpNumeroHint").textContent = editar
           ? "El número no se edita: si está mal, se elimina el pedido y se crea de nuevo."
-          : "Unidades y una letra por cada proceso con estándar. El sistema lo confirma al crear.";
+          : "Unidades y las 2 primeras palabras del cliente. El sistema lo confirma al crear.";
         document.querySelector("#vistaCrearPedido h1").textContent = editar
           ? "Editar pedido " + cpPedidoEditar
           : interna
@@ -10302,12 +10302,13 @@
         _pintarNumeroCp();
       }
 
-      // Mismo criterio que _parteSublinea del Worker.
-      function _parteSublineaCp(nombre) {
+      // Mismo criterio que _parteCliente del Worker.
+      function _parteClienteCp(nombre) {
         return String(nombre || "")
           .trim()
           .split(/\s+/)
-          .filter(Boolean)
+          .filter((w) => /[\p{L}\p{N}]/u.test(w))
+          .slice(0, 2)
           .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
           .join("");
       }
@@ -10323,11 +10324,16 @@
           el.textContent = "—";
           return;
         }
-        // Mismo criterio que _numeroAutomatico del Worker (09-12).
-        const base = [
-          String(unidades),
-          ...cpSublineas.slice(0, 2).map(_parteSublineaCp).filter(Boolean),
-        ].join("-");
+        // Mismo criterio que _numeroAutomatico del Worker (09-12): con el
+        // nombre del cliente tal como está en la lista, como al guardar.
+        const escrito = document.getElementById("cpCliente").value.trim();
+        const cliente =
+          ((cpDatos && cpDatos.clientes) || []).find(
+            (c) => normalizarPedido(c) === normalizarPedido(escrito),
+          ) || escrito;
+        const base = [String(unidades), _parteClienteCp(cliente)]
+          .filter(Boolean)
+          .join("-");
         const existentes = new Set(
           plPedidos.map((p) => normalizarPedido(p.pedido)),
         );
@@ -10340,6 +10346,9 @@
 
       document
         .getElementById("cpUnidades")
+        .addEventListener("input", _pintarNumeroCp);
+      document
+        .getElementById("cpCliente")
         .addEventListener("input", _pintarNumeroCp);
 
       // Sublíneas: texto libre con sugerencias de las ya usadas.
