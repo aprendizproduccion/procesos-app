@@ -1191,6 +1191,31 @@ export const accionesPlaneacion = {
     const cierrePorPedido = new Map(
       cierres.map((c) => [c.pedido, String(c.estado || "")]),
     );
+    // Por etapas: el avance de cada etapa para la tarjeta. Nombre y orden
+    // salen del proceso (procesos.etapa_ean); meta y procesadas, de su fila
+    // ETAPAn en validacion_eanes. Sin sobrantes ni procesos que no cuentan.
+    const { results: filasEtapas } = await env.DB.prepare(
+      "SELECT pr.numero_pedido AS pedido, pr.etapa_ean AS ean, " +
+        "MIN(pr.orden_etapa) AS orden, MIN(pr.nombre_proceso) AS nombre, " +
+        "COALESCE(MAX(v.unidades_totales), 0) AS meta, " +
+        "COALESCE(MAX(v.unidades_procesadas), 0) AS procesadas " +
+        "FROM procesos pr LEFT JOIN validacion_eanes v " +
+        "ON v.numero_pedido = pr.numero_pedido AND v.ean_producto = pr.etapa_ean " +
+        "WHERE pr.etapa_ean <> '' AND pr.numero_pedido IN " +
+        "(SELECT numero_pedido FROM pedidos WHERE tipo = 'etapas') " +
+        "GROUP BY pr.numero_pedido, pr.etapa_ean",
+    ).all();
+    const etapasPorPedido = new Map();
+    filasEtapas.forEach((f) => {
+      if (!etapasPorPedido.has(f.pedido)) etapasPorPedido.set(f.pedido, []);
+      etapasPorPedido.get(f.pedido).push({
+        nombre: String(f.nombre || f.ean),
+        orden: Number(f.orden) || 0,
+        meta: Number(f.meta) || 0,
+        procesadas: _redondear2(Number(f.procesadas) || 0),
+      });
+    });
+    etapasPorPedido.forEach((lista) => lista.sort((a, b) => a.orden - b.orden));
 
     const porPedido = new Map();
     const _entrada = (pedido) => {
@@ -1324,6 +1349,8 @@ export const accionesPlaneacion = {
         unidadesEan: _redondear2(e.unidadesEan),
         conRegistros: e.conRegistros,
         porEtapas: e.porEtapas,
+        // [{ nombre, orden, meta, procesadas }] en orden; vacío si no es por etapas.
+        etapas: e.porEtapas ? etapasPorPedido.get(e.pedido) || [] : [],
         // Sin EAN que cuenten (solo EAN 0 sin límite o sin unidades, o sin
         // EAN): es una actividad. Mismo criterio que Seguimiento paquetes.
         actividad: e.nReferentes === 0,
