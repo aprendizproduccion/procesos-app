@@ -158,6 +158,102 @@ function _guardaCatalogo(procesos) {
 const MSG_CATALOGO_CAMBIO =
   "Un proceso cambió en el catálogo mientras guardabas (se editó, se desactivó o se eliminó). Vuelve a abrir el formulario.";
 
+// Catálogo de sublíneas, eventos y clasificaciones (09-12): tabla
+// catalogo_pedido, en el orden en que se crearon. Crear y pegar pedidos solo
+// aceptan los activos. Renombrar uno no toca los pedidos ni los registros que
+// ya existen: conservan el nombre viejo, como los clientes.
+const TIPOS_CATALOGO_PEDIDO = {
+  sublinea: { art: "La", un: "una", o: "a", lo: "ala", nombre: "sublínea" },
+  evento: { art: "El", un: "un", o: "o", lo: "alo", nombre: "evento" },
+  clasificacion: {
+    art: "La",
+    un: "una",
+    o: "a",
+    lo: "ala",
+    nombre: "clasificación",
+  },
+};
+const MAX_LARGO_CATALOGO_PEDIDO = 60;
+
+async function _catalogoPedido(env) {
+  const { results } = await env.DB.prepare(
+    "SELECT id, tipo, nombre, clave, activo FROM catalogo_pedido ORDER BY id",
+  ).all();
+  const catalogo = { sublinea: [], evento: [], clasificacion: [] };
+  results.forEach((r) => {
+    if (!catalogo[r.tipo]) return;
+    catalogo[r.tipo].push({
+      id: r.id,
+      nombre: String(r.nombre),
+      clave: String(r.clave),
+      activo: r.activo === 1,
+    });
+  });
+  return catalogo;
+}
+
+function _activosCatalogo(catalogo, tipo) {
+  return catalogo[tipo].filter((c) => c.activo).map((c) => c.nombre);
+}
+
+// Valor de un pedido nuevo: debe estar activo en el catálogo; devuelve su
+// escritura del catálogo. El mensaje sale también en la vista previa de
+// Pegar pedidos.
+function _deCatalogoActivo(valor, activos, tipo) {
+  const t = TIPOS_CATALOGO_PEDIDO[tipo];
+  const texto = _limpiar(valor);
+  if (!texto) throw new Error("Selecciona " + t.un + " " + t.nombre + ".");
+  const elegido = activos.find(
+    (v) => _normalizarPedido(v) === _normalizarPedido(texto),
+  );
+  if (!elegido)
+    throw new Error(
+      t.art +
+        " " +
+        t.nombre +
+        ' "' +
+        texto +
+        '" no existe o está inactiv' +
+        t.o +
+        " en Clientes / Sublíneas: cré" +
+        t.lo +
+        " o reactív" +
+        t.lo +
+        " primero.",
+    );
+  return elegido;
+}
+
+// Cuántos pedidos usan cada valor (por nombre normalizado) y cuántos de ellos
+// siguen sin cerrar, por tipo. Lo usan la lista y eliminar.
+async function _usoCatalogoPedido(env) {
+  const { results } = await env.DB.prepare(
+    "SELECT DISTINCT p.numero_pedido AS pedido, p.sublinea, p.evento, " +
+      "p.clasificacion_proceso AS clasificacion, CASE WHEN " +
+      _sqlPedidoAbierto("p.numero_pedido") +
+      " THEN 1 ELSE 0 END AS abierto FROM pedidos p",
+  ).all();
+  const uso = {
+    sublinea: new Map(),
+    evento: new Map(),
+    clasificacion: new Map(),
+  };
+  results.forEach((r) => {
+    Object.keys(uso).forEach((tipo) => {
+      const clave = _normalizarPedido(r[tipo]);
+      if (!clave) return;
+      const u = uso[tipo].get(clave) || {
+        pedidos: new Set(),
+        abiertos: new Set(),
+      };
+      u.pedidos.add(String(r.pedido));
+      if (r.abierto === 1) u.abiertos.add(String(r.pedido));
+      uso[tipo].set(clave, u);
+    });
+  });
+  return uso;
+}
+
 // Sublíneas ya usadas, agrupadas por nombre normalizado (gana la escritura más
 // usada), de la más usada a la menos.
 async function _sublineasUsadas(env) {
@@ -309,9 +405,12 @@ async function _contextoPedidoNuevo(env) {
   const { results: clientes } = await env.DB.prepare(
     "SELECT nombre FROM clientes WHERE activo = 1",
   ).all();
+  const catalogoPedido = await _catalogoPedido(env);
   return {
     clientes,
-    usadas: await _sublineasUsadas(env),
+    sublineas: _activosCatalogo(catalogoPedido, "sublinea"),
+    eventos: _activosCatalogo(catalogoPedido, "evento"),
+    clasificaciones: _activosCatalogo(catalogoPedido, "clasificacion"),
     catalogo: await _catalogoProcesos(env),
   };
 }
@@ -362,30 +461,23 @@ function _validarPedidoNuevo(datos, contexto) {
         '" no está en la lista de clientes activos.',
     );
 
-  // --- Evento y clasificación: listas fijas ---
-  const evento = EVENTOS_PEDIDO.find(
-    (v) => _normalizarPedido(v) === _normalizarPedido(datos.evento),
+  // --- Evento y clasificación: del catálogo activo (09-12) ---
+  const evento = _deCatalogoActivo(datos.evento, contexto.eventos, "evento");
+  const clasificacion = _deCatalogoActivo(
+    datos.clasificacion,
+    contexto.clasificaciones,
+    "clasificacion",
   );
-  if (!evento) throw new Error("Selecciona un evento de la lista.");
-  const clasificacion = CLASIFICACIONES_PEDIDO.find(
-    (v) => _normalizarPedido(v) === _normalizarPedido(datos.clasificacion),
-  );
-  if (!clasificacion)
-    throw new Error("Selecciona una clasificación de la lista.");
 
-  // --- Sublíneas: texto libre, con la escritura ya usada si existe ---
+  // --- Sublíneas: del catálogo activo (09-12), con su escritura ---
   const sublineas = [];
   const vistasSub = new Set();
   (Array.isArray(datos.sublineas) ? datos.sublineas : []).forEach((s) => {
     const texto = _limpiar(s);
     const clave = _normalizarPedido(texto);
     if (!clave || vistasSub.has(clave)) return;
-    if (texto.length > 60)
-      throw new Error('La sublínea "' + texto + '" pasa de 60 caracteres.');
     vistasSub.add(clave);
-    sublineas.push(
-      contexto.usadas.has(clave) ? contexto.usadas.get(clave).nombre : texto,
-    );
+    sublineas.push(_deCatalogoActivo(texto, contexto.sublineas, "sublinea"));
   });
   if (sublineas.length === 0) throw new Error("Agrega al menos una sublínea.");
   if (sublineas.length > MAX_SUBLINEAS)
@@ -483,13 +575,19 @@ function _sentenciasQuitarEan0(env, pedido, fila, sesion, ahora) {
 // entre sublíneas), se conserva su escritura para no reescribir registros por
 // una mayúscula.
 function _valorDeLista(valor, lista, actual, difiere, mensaje) {
+  // (09-12) El valor que ya tiene el pedido se conserva aunque ya no esté en
+  // el catálogo (se renombró o se desactivó), como el cliente.
+  if (
+    !difiere &&
+    _normalizarPedido(actual) &&
+    _normalizarPedido(valor) === _normalizarPedido(actual)
+  )
+    return actual;
   const elegido = lista.find(
     (v) => _normalizarPedido(v) === _normalizarPedido(valor),
   );
   if (!elegido) throw new Error(mensaje);
-  return !difiere && _normalizarPedido(actual) === _normalizarPedido(elegido)
-    ? actual
-    : elegido;
+  return elegido;
 }
 
 // Estado actual de un pedido para editarlo: sus filas de pedidos, sus
@@ -1310,16 +1408,8 @@ export const accionesPlaneacion = {
           alertas.push("Sus sublíneas tienen eventos distintos.");
         if (difieren.clasificacion)
           alertas.push("Sus sublíneas tienen clasificaciones distintas.");
-        _distintos(reales.map((s) => s.evento))
-          .filter((v) => !_enLista(v, EVENTOS_PEDIDO))
-          .forEach((v) =>
-            alertas.push('Evento fuera de la lista: "' + v + '".'),
-          );
-        _distintos(reales.map((s) => s.clasificacion))
-          .filter((v) => !_enLista(v, CLASIFICACIONES_PEDIDO))
-          .forEach((v) =>
-            alertas.push('Clasificación fuera de la lista: "' + v + '".'),
-          );
+        // (09-12) Sin aviso de evento o clasificación fuera de la lista:
+        // al renombrar en el catálogo, los pedidos conservan el nombre viejo.
         // Por etapas cada etapa lleva las unidades pedidas: la suma no aplica.
         const sumaEan =
           nEanes && !e.porEtapas
@@ -1370,11 +1460,12 @@ export const accionesPlaneacion = {
         }),
     );
 
+    const catalogoPedido = await _catalogoPedido(env);
     return {
       success: true,
       pedidos,
-      eventos: EVENTOS_PEDIDO,
-      clasificaciones: CLASIFICACIONES_PEDIDO,
+      eventos: _activosCatalogo(catalogoPedido, "evento"),
+      clasificaciones: _activosCatalogo(catalogoPedido, "clasificacion"),
       edicionHabilitada: await _edicionHabilitada(env, ["pedidos", "procesos"]),
     };
   },
@@ -1476,19 +1567,18 @@ export const accionesPlaneacion = {
         general: c.general,
       }));
     const generales = procesos.filter((c) => c.general);
-    const sublineas = [...(await _sublineasUsadas(env)).values()]
-      .sort((a, b) => b.usos - a.usos)
-      .map((s) => s.nombre);
+    // Sublíneas, eventos y clasificaciones: los activos del catálogo (09-12).
+    const catalogoPedido = await _catalogoPedido(env);
 
     return {
       success: true,
       clientes,
       clientesDesdePedidos,
-      sublineas,
+      sublineas: _activosCatalogo(catalogoPedido, "sublinea"),
       procesos,
       generales,
-      eventos: EVENTOS_PEDIDO,
-      clasificaciones: CLASIFICACIONES_PEDIDO,
+      eventos: _activosCatalogo(catalogoPedido, "evento"),
+      clasificaciones: _activosCatalogo(catalogoPedido, "clasificacion"),
       fecha: _fechaHoyBogota(),
       edicionHabilitada: await _edicionHabilitada(env, ["pedidos", "procesos"]),
     };
@@ -1954,6 +2044,245 @@ export const accionesPlaneacion = {
     throw new Error("Acción de cliente no válida.");
   },
 
+  // Clientes / Sublíneas (09-12): sublíneas, eventos y clasificaciones del
+  // catálogo, con cuántos pedidos usan cada uno y cuántos siguen sin cerrar.
+  async obtenerCatalogoPedido(datos, env) {
+    const catalogo = await _catalogoPedido(env);
+    const uso = await _usoCatalogoPedido(env);
+    const resultado = {};
+    Object.keys(TIPOS_CATALOGO_PEDIDO).forEach((tipo) => {
+      resultado[tipo] = catalogo[tipo].map((c) => {
+        const u = uso[tipo].get(c.clave);
+        return {
+          nombre: c.nombre,
+          activo: c.activo,
+          pedidos: u ? u.pedidos.size : 0,
+          pedidosAbiertos: u ? u.abiertos.size : 0,
+        };
+      });
+    });
+    return {
+      success: true,
+      catalogo: resultado,
+      edicionHabilitada: await _edicionHabilitada(env, ["pedidos"]),
+    };
+  },
+
+  // Crea, renombra, desactiva, reactiva o elimina una sublínea, un evento o
+  // una clasificación, con la lógica de los clientes: desactivar lo saca de
+  // crear y pegar pedidos; eliminar exige que esté inactivo y sin pedidos sin
+  // cerrar. Renombrar solo cambia el catálogo: los pedidos, sus EAN y sus
+  // registros conservan el nombre viejo.
+  // datos: { tipo: "sublinea"|"evento"|"clasificacion",
+  //   accion: "crear"|"renombrar"|"desactivar"|"reactivar"|"eliminar",
+  //   nombre, nuevoNombre (solo renombrar) }
+  async guardarCatalogoPedido(datos, env, ctx, ip, sesion) {
+    await _exigirCatalogoEnApp(env, "pedidos");
+    const tipo = String(datos.tipo || "");
+    const t = TIPOS_CATALOGO_PEDIDO[tipo];
+    if (!t) throw new Error("Tipo de catálogo no válido.");
+    const etiqueta = (nombre) => t.art + " " + t.nombre + ' "' + nombre + '"';
+    const accion = String(datos.accion || "");
+    const nombre = _limpiar(datos.nombre);
+    const clave = _normalizarPedido(nombre);
+    if (!clave) throw new Error("Escribe " + t.un + " " + t.nombre + ".");
+    const _validarNombre = (texto) => {
+      if (texto.length > MAX_LARGO_CATALOGO_PEDIDO)
+        throw new Error(
+          etiqueta(texto) +
+            " pasa de " +
+            MAX_LARGO_CATALOGO_PEDIDO +
+            " caracteres.",
+        );
+    };
+
+    const lista = (await _catalogoPedido(env))[tipo];
+    const existente = lista.find((c) => c.clave === clave);
+    const fila = {
+      tabla: "catalogo_pedido",
+      cedula: sesion.cedula,
+      nombre: sesion.nombre || "",
+      hechoEn: _ahoraISO(),
+    };
+    const _yaExiste = (c) =>
+      new Error(
+        "Ya existe " +
+          etiqueta(c.nombre).charAt(0).toLowerCase() +
+          etiqueta(c.nombre).slice(1) +
+          (c.activo ? "." : " (inactiv" + t.o + "): reactív" + t.lo + "."),
+      );
+
+    if (accion === "crear") {
+      _validarNombre(nombre);
+      if (existente) throw _yaExiste(existente);
+      try {
+        await env.DB.batch([
+          env.DB.prepare(
+            "INSERT INTO catalogo_pedido (tipo, nombre, clave, activo, creado_en) VALUES (?, ?, ?, 1, ?)",
+          ).bind(tipo, nombre, clave, fila.hechoEn),
+          _auditoria(env, {
+            ...fila,
+            llave: tipo + ":" + nombre,
+            accion: "crear",
+            despues: { tipo, nombre, activo: 1 },
+          }),
+        ]);
+      } catch (err) {
+        // UNIQUE (tipo, clave): alguien la creó entre la lectura y el batch.
+        if (/UNIQUE/i.test(err.message))
+          throw new Error(etiqueta(nombre) + " ya existe. Recarga la lista.");
+        throw err;
+      }
+      return { success: true, nombre, activo: true };
+    }
+
+    // Eliminar algo que ya no está: un reintento tras un error de red.
+    if (!existente && accion === "eliminar")
+      return { success: true, nombre, eliminado: true, sinCambios: true };
+    if (!existente)
+      throw new Error(etiqueta(nombre) + " no está en el catálogo.");
+
+    if (accion === "renombrar") {
+      const nuevo = _limpiar(datos.nuevoNombre);
+      const claveNueva = _normalizarPedido(nuevo);
+      if (!claveNueva)
+        throw new Error(
+          "Escribe el nombre nuevo de " + t.un + " " + t.nombre + ".",
+        );
+      _validarNombre(nuevo);
+      if (nuevo === existente.nombre)
+        return { success: true, nombre: nuevo, sinCambios: true };
+      const otro = lista.find(
+        (c) => c.clave === claveNueva && c.id !== existente.id,
+      );
+      if (otro) throw _yaExiste(otro);
+      try {
+        await env.DB.batch([
+          _auditoriaConGuarda(
+            env,
+            {
+              ...fila,
+              llave: tipo + ":" + existente.nombre,
+              accion: "renombrar",
+              antes: { nombre: existente.nombre },
+              despues: { nombre: nuevo },
+            },
+            "NOT EXISTS(SELECT 1 FROM catalogo_pedido WHERE id = ? AND nombre = ?)",
+            [existente.id, existente.nombre],
+          ),
+          env.DB.prepare(
+            "UPDATE catalogo_pedido SET nombre = ?, clave = ? WHERE id = ? AND nombre = ?",
+          ).bind(nuevo, claveNueva, existente.id, existente.nombre),
+        ]);
+      } catch (err) {
+        if (/UNIQUE/i.test(err.message))
+          throw new Error(etiqueta(nuevo) + " ya existe. Recarga la lista.");
+        if (/NOT NULL/i.test(err.message))
+          throw new Error(
+            etiqueta(existente.nombre) +
+              " cambió mientras l" +
+              t.o +
+              " editabas. Recarga la lista.",
+          );
+        throw err;
+      }
+      return { success: true, nombre: nuevo, anterior: existente.nombre };
+    }
+
+    if (accion === "desactivar" || accion === "reactivar") {
+      const activo = accion === "reactivar" ? 1 : 0;
+      if (existente.activo === !!activo)
+        return { success: true, nombre: existente.nombre, activo: !!activo };
+      await env.DB.batch([
+        env.DB.prepare(
+          "UPDATE catalogo_pedido SET activo = ? WHERE id = ?",
+        ).bind(activo, existente.id),
+        _auditoria(env, {
+          ...fila,
+          llave: tipo + ":" + existente.nombre,
+          accion: activo ? "activar" : "desactivar",
+          antes: { activo: existente.activo ? 1 : 0 },
+          despues: { activo },
+        }),
+      ]);
+      return { success: true, nombre: existente.nombre, activo: !!activo };
+    }
+
+    if (accion === "eliminar") {
+      if (existente.activo)
+        throw new Error(
+          "Desactiva primero " +
+            etiqueta(existente.nombre).charAt(0).toLowerCase() +
+            etiqueta(existente.nombre).slice(1) +
+            ".",
+        );
+      const u = (await _usoCatalogoPedido(env))[tipo].get(clave);
+      const abiertos = u ? [...u.abiertos] : [];
+      if (abiertos.length)
+        throw new Error(
+          etiqueta(existente.nombre) +
+            " está en " +
+            (abiertos.length === 1
+              ? "1 pedido sin cerrar"
+              : abiertos.length + " pedidos sin cerrar") +
+            " (" +
+            abiertos.slice(0, 5).join(", ") +
+            (abiertos.length > 5 ? "…" : "") +
+            "): se podrá eliminar cuando estén cerrados.",
+        );
+
+      // Guarda: sigue inactivo y ninguno de sus pedidos se reabrió entre la
+      // lectura y el batch. Un pedido nuevo no puede llegar: crear y pegar
+      // pedidos solo aceptan valores activos.
+      const condicion =
+        "NOT EXISTS(SELECT 1 FROM catalogo_pedido WHERE id = ? AND activo = 0) OR " +
+        "EXISTS(SELECT 1 FROM json_each(?) j WHERE " +
+        _sqlPedidoAbierto("j.value") +
+        ")";
+      const binds = [existente.id, JSON.stringify(u ? [...u.pedidos] : [])];
+      try {
+        await env.DB.batch([
+          _auditoriaConGuarda(
+            env,
+            {
+              ...fila,
+              llave: tipo + ":" + existente.nombre,
+              accion: "eliminar",
+              antes: {
+                tipo,
+                nombre: existente.nombre,
+                activo: 0,
+                pedidosCerrados: u ? u.pedidos.size : 0,
+              },
+            },
+            condicion,
+            binds,
+          ),
+          env.DB.prepare(
+            "DELETE FROM catalogo_pedido WHERE id = ? AND activo = 0",
+          ).bind(existente.id),
+        ]);
+      } catch (errLote) {
+        const guarda = await env.DB.prepare(
+          "SELECT CASE WHEN " + condicion + " THEN 1 ELSE 0 END AS bloqueado",
+        )
+          .bind(...binds)
+          .first();
+        if (guarda && guarda.bloqueado === 1)
+          throw new Error(
+            etiqueta(existente.nombre) +
+              " cambió mientras l" +
+              t.o +
+              " eliminabas (se reactivó o se reabrió uno de sus pedidos). Recarga la lista.",
+          );
+        throw errLote;
+      }
+      return { success: true, nombre: existente.nombre, eliminado: true };
+    }
+
+    throw new Error("Acción de catálogo no válida.");
+  },
+
   // F2b-2: datos para editar un pedido (su estado actual con lo que bloquea
   // cada sublínea y proceso) más los catálogos del formulario de crear. Cada
   // proceso del pedido dice además cómo está en el catálogo (F5 · P2): si
@@ -2048,17 +2377,19 @@ export const accionesPlaneacion = {
       cliente = elegido.nombre;
     }
 
-    // --- Evento y clasificación: siempre de las listas fijas ---
+    // --- Evento y clasificación: del catálogo activo (09-12), o el que ya
+    // tiene el pedido si no cambia ---
+    const catalogoPedido = await _catalogoPedido(env);
     const evento = _valorDeLista(
       datos.evento,
-      EVENTOS_PEDIDO,
+      _activosCatalogo(catalogoPedido, "evento"),
       actual.evento,
       actual.difieren.evento,
       "Selecciona un evento de la lista.",
     );
     const clasificacion = _valorDeLista(
       datos.clasificacion,
-      CLASIFICACIONES_PEDIDO,
+      _activosCatalogo(catalogoPedido, "clasificacion"),
       actual.clasificacion,
       actual.difieren.clasificacion,
       "Selecciona una clasificación de la lista.",
@@ -2086,8 +2417,9 @@ export const accionesPlaneacion = {
         );
     }
 
-    // --- Sublíneas ---
-    const usadas = await _sublineasUsadas(env);
+    // --- Sublíneas: las que ya tiene se conservan; las nuevas, del catálogo
+    // activo (09-12) ---
+    const subActivas = _activosCatalogo(catalogoPedido, "sublinea");
     const subActuales = new Map(
       actual.sublineas.map((s) => [_normalizarPedido(s.sublinea), s]),
     );
@@ -2103,9 +2435,7 @@ export const accionesPlaneacion = {
         sublineas.push(existente.sublinea);
         return;
       }
-      if (texto.length > 60)
-        throw new Error('La sublínea "' + texto + '" pasa de 60 caracteres.');
-      sublineas.push(usadas.has(clave) ? usadas.get(clave).nombre : texto);
+      sublineas.push(_deCatalogoActivo(texto, subActivas, "sublinea"));
     });
     if (sublineas.length === 0)
       throw new Error("El pedido debe tener al menos una sublínea.");

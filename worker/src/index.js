@@ -32,6 +32,8 @@ const PERMISOS_POR_ACCION = {
   crearPedido: ["planeacion"],
   eliminarPedido: ["planeacion"],
   guardarCliente: ["planeacion"],
+  obtenerCatalogoPedido: ["planeacion"],
+  guardarCatalogoPedido: ["planeacion"],
   obtenerPedidoParaEditar: ["planeacion"],
   editarPedido: ["planeacion"],
   obtenerEanesPedido: ["planeacion"],

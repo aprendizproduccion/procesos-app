@@ -1820,7 +1820,7 @@
           onclick="abrirClientesPlaneacion()"
         >
           <span class="tarjetaApp-icono">🏢</span>
-          <span>Clientes</span>
+          <span>Clientes / Sublíneas</span>
         </button>
         <button
           type="button"
@@ -2627,7 +2627,7 @@
                 id="cpSublinea"
                 autocomplete="off"
                 enterkeyhint="done"
-                placeholder="Busca o escribe una sublínea..."
+                placeholder="Busca una sublínea..."
               />
               <div
                 id="sugCpSublinea"
@@ -2636,8 +2636,8 @@
               ></div>
             </div>
             <p class="hint" style="margin-top: -6px">
-              Elige una de la lista para agregarla. Si es nueva, escríbela y
-              pulsa Enter.
+              Elige una de la lista para agregarla. Si no está, créala primero
+              en Clientes / Sublíneas.
             </p>
             <div class="row2">
               <div>
@@ -2703,8 +2703,51 @@
       >
         ← Volver al Menú
       </button>
-      <h1>Clientes</h1>
-      <div class="card">
+      <h1>Clientes / Sublíneas</h1>
+      <div
+        class="filtro-estado-seg"
+        role="group"
+        aria-label="Catálogo"
+        style="margin-bottom: 12px"
+      >
+        <button
+          type="button"
+          class="chip-estado"
+          data-seccion-cl="clientes"
+          aria-pressed="true"
+          onclick="cambiarSeccionPlClientes('clientes')"
+        >
+          Clientes
+        </button>
+        <button
+          type="button"
+          class="chip-estado"
+          data-seccion-cl="sublinea"
+          aria-pressed="false"
+          onclick="cambiarSeccionPlClientes('sublinea')"
+        >
+          Sublíneas
+        </button>
+        <button
+          type="button"
+          class="chip-estado"
+          data-seccion-cl="evento"
+          aria-pressed="false"
+          onclick="cambiarSeccionPlClientes('evento')"
+        >
+          Eventos
+        </button>
+        <button
+          type="button"
+          class="chip-estado"
+          data-seccion-cl="clasificacion"
+          aria-pressed="false"
+          onclick="cambiarSeccionPlClientes('clasificacion')"
+        >
+          Clasificaciones
+        </button>
+      </div>
+      <div class="card" id="plSeccionClientes">
         <p class="hint" style="margin-top: 0" id="plClientesNota"></p>
         <div id="plClienteNuevoBloque" style="display: none">
           <label for="plClienteNuevo">Nuevo cliente</label>
@@ -2755,6 +2798,33 @@
         </div>
         <div id="plClientesAlerta"></div>
         <div id="plClientesLista"></div>
+      </div>
+      <!-- Sublíneas, eventos y clasificaciones (09-12): catalogo_pedido -->
+      <div class="card" id="plSeccionCatalogo" style="display: none">
+        <p class="hint" style="margin-top: 0" id="plCatNota"></p>
+        <div id="plCatNuevoBloque" style="display: none">
+          <label for="plCatNuevo" id="plCatNuevoEtiqueta">Nueva sublínea</label>
+          <div class="add-row" style="margin-bottom: 14px">
+            <input id="plCatNuevo" maxlength="60" autocomplete="off" />
+            <button
+              type="button"
+              id="btnPlCatNuevo"
+              onclick="crearItemCatalogoPl()"
+            >
+              Agregar
+            </button>
+          </div>
+        </div>
+        <div class="pl-barra">
+          <input
+            id="plCatBuscar"
+            placeholder="Buscar..."
+            autocomplete="off"
+            enterkeyhint="search"
+          />
+        </div>
+        <div id="plCatAlerta"></div>
+        <div id="plCatLista"></div>
       </div>
     </div>
 
@@ -9614,6 +9684,7 @@
         document.getElementById("cargaPedidosPlNota").textContent =
           "Copia de Excel una fila por pedido con las columnas Unidades, Cliente, Sublínea, Evento, Clasificación y Procesos, en ese orden o con su encabezado. " +
           'Si un pedido tiene varias sublíneas o procesos, sepáralos con ";" en la misma celda. ' +
+          "Sublíneas, eventos y clasificaciones deben estar activos en Clientes / Sublíneas. " +
           "El número lo da el sistema y cada pedido nace con su EAN 0 por las unidades. " +
           "Máximo 100 pedidos. Los pedidos por etapas y las actividades internas se crean con el formulario." +
           (plEdicionPedidos
@@ -10084,12 +10155,23 @@
                 : lista.find(
                     (v) => normalizarPedido(v) === normalizarPedido(valor),
                   ) || "";
-            document.getElementById("cpEvento").value = deLista(
-              e.evento,
-              f.eventos,
-              e.difieren.evento,
-            );
-            document.getElementById("cpClasificacion").value = deLista(
+            // (09-12) Un valor que ya no está en el catálogo (se renombró o
+            // se desactivó) sale como opción "(actual)": el pedido lo conserva.
+            const fijarSelectCp = (id, valor, lista, difiere) => {
+              const select = document.getElementById(id);
+              let elegido = deLista(valor, lista, difiere);
+              if (!elegido && !difiere && valor) {
+                select.insertAdjacentHTML(
+                  "beforeend",
+                  `<option value="${escapeHtml(valor)}">${escapeHtml(valor)} (actual)</option>`,
+                );
+                elegido = valor;
+              }
+              select.value = elegido;
+            };
+            fijarSelectCp("cpEvento", e.evento, f.eventos, e.difieren.evento);
+            fijarSelectCp(
+              "cpClasificacion",
               e.clasificacion,
               f.clasificaciones,
               e.difieren.clasificacion,
@@ -10123,7 +10205,7 @@
               );
             if (!e.difieren.evento && e.evento && !deLista(e.evento, f.eventos))
               avisos.push(
-                `<div class="msg warn">El evento "${escapeHtml(e.evento)}" no está en la lista: elige uno para guardar.</div>`,
+                `<div class="msg warn">El evento "${escapeHtml(e.evento)}" ya no está activo en Clientes / Sublíneas: se conserva si no lo cambias.</div>`,
               );
             if (
               !e.difieren.clasificacion &&
@@ -10131,7 +10213,7 @@
               !deLista(e.clasificacion, f.clasificaciones)
             )
               avisos.push(
-                `<div class="msg warn">La clasificación "${escapeHtml(e.clasificacion)}" no está en la lista: elige una para guardar.</div>`,
+                `<div class="msg warn">La clasificación "${escapeHtml(e.clasificacion)}" ya no está activa en Clientes / Sublíneas: se conserva si no la cambias.</div>`,
               );
             if (
               !e.difieren.cliente &&
@@ -10300,7 +10382,17 @@
         const usada = ((cpDatos && cpDatos.sublineas) || []).find(
           (s) => normalizarPedido(s) === clave,
         );
-        cpSublineas.push(usada || texto);
+        // Lista cerrada (09-12): solo sublíneas activas del catálogo.
+        if (!usada) {
+          mostrarModalAviso(
+            'La sublínea "' +
+              texto +
+              '" no existe o está inactiva. Créala o reactívala primero en Clientes / Sublíneas, o elige una de la lista.',
+            "Sublínea no existe",
+          );
+          return;
+        }
+        cpSublineas.push(usada);
         input.value = "";
         _pintarSublineasCp();
       }
@@ -10833,6 +10925,8 @@
 
       function abrirClientesPlaneacion() {
         _abrirVistaPlaneacion("vistaClientesPlaneacion");
+        plCatalogo = null;
+        cambiarSeccionPlClientes("clientes");
         document.getElementById("plClienteBuscar").value = "";
         plFiltroClientes = "";
         _marcarChipsPl("data-filtro-cl", "");
@@ -11073,6 +11167,314 @@
             true,
             function () {
               _guardarClientePl(
+                { accion: "desactivar", nombre: c.nombre },
+                boton,
+              );
+            },
+          );
+        });
+
+      // ------- CLIENTES / SUBLÍNEAS: sublíneas, eventos y clasificaciones -------
+      // (09-12) Catálogo de catalogo_pedido con la lógica de los clientes:
+      // desactivar lo saca de crear y pegar pedidos; eliminar exige que esté
+      // inactivo y sin pedidos sin cerrar. Editar el nombre no cambia los
+      // pedidos ni los registros que ya existen.
+      const PL_CAT_TIPOS = {
+        sublinea: { nueva: "Nueva sublínea", art: "La", o: "a" },
+        evento: { nueva: "Nuevo evento", art: "El", o: "o" },
+        clasificacion: { nueva: "Nueva clasificación", art: "La", o: "a" },
+      };
+      let plSeccionCl = "clientes";
+      let plCatalogo = null; // última respuesta de obtenerCatalogoPedido
+      let plCatEditando = -1; // índice del que se está renombrando
+      let plConsultaCat = 0;
+
+      function cambiarSeccionPlClientes(seccion) {
+        plSeccionCl = seccion;
+        _marcarChipsPl("data-seccion-cl", seccion);
+        const esClientes = seccion === "clientes";
+        document.getElementById("plSeccionClientes").style.display = esClientes
+          ? ""
+          : "none";
+        document.getElementById("plSeccionCatalogo").style.display = esClientes
+          ? "none"
+          : "";
+        if (esClientes) return;
+        document.getElementById("plCatNuevoEtiqueta").textContent =
+          PL_CAT_TIPOS[seccion].nueva;
+        document.getElementById("plCatNuevo").value = "";
+        document.getElementById("plCatBuscar").value = "";
+        plCatEditando = -1;
+        if (plCatalogo) renderPlCatalogo();
+        else cargarCatalogoPl();
+      }
+
+      function cargarCatalogoPl() {
+        plCatalogo = null;
+        plCatEditando = -1;
+        document.getElementById("plCatLista").innerHTML = "";
+        document.getElementById("plCatNuevoBloque").style.display = "none";
+        document.getElementById("plCatNota").textContent = "";
+        document.getElementById("plCatAlerta").innerHTML =
+          '<p class="hint">Cargando...</p>';
+        const consulta = ++plConsultaCat;
+        llamarAPI("obtenerCatalogoPedido", {})
+          .then(function (res) {
+            if (consulta !== plConsultaCat || res.sesionVencida) return;
+            if (!res.success) {
+              _errorPl("plCatAlerta", "plCatLista", res.message);
+              return;
+            }
+            plCatalogo = res;
+            renderPlCatalogo();
+          })
+          .catch(function (err) {
+            if (consulta !== plConsultaCat) return;
+            _errorPl(
+              "plCatAlerta",
+              "plCatLista",
+              "Error de conexión: " + err.message,
+            );
+          });
+      }
+
+      function renderPlCatalogo() {
+        if (!plCatalogo || plSeccionCl === "clientes") return;
+        const items = plCatalogo.catalogo[plSeccionCl] || [];
+        const edicion = plCatalogo.edicionHabilitada === true;
+        document.getElementById("plCatNuevoBloque").style.display = edicion
+          ? ""
+          : "none";
+        document.getElementById("plCatNota").textContent = edicion
+          ? "Al crear o pegar pedidos solo se aceptan los activos. Editar el nombre no cambia los pedidos ni los registros que ya existen: conservan el nombre viejo. Se puede eliminar cuando está inactivo y no tiene pedidos sin cerrar."
+          : "Solo lectura.";
+        const clave = normalizarPedido(
+          document.getElementById("plCatBuscar").value,
+        );
+        const lista = items.filter(
+          (c) => !clave || normalizarPedido(c.nombre).includes(clave),
+        );
+        document.getElementById("plCatAlerta").innerHTML = lista.length
+          ? ""
+          : '<p class="hint">No hay resultados con ese filtro.</p>';
+        document.getElementById("plCatLista").innerHTML = lista
+          .map(function (c) {
+            const indice = items.indexOf(c);
+            const abiertos = c.pedidosAbiertos || 0;
+            const boton = (accion, texto, peligro, extra) =>
+              `<button type="button" class="btn-gv-mini ${peligro ? "btn-gv-peligro" : "btn-gv-contorno"}" data-cat-pl="${indice}" data-accion-cat="${accion}"${extra || ""}>${texto}</button>`;
+            let cuerpo = "";
+            if (edicion && indice === plCatEditando) {
+              cuerpo =
+                `<div class="add-row" style="margin: 8px 0 0">` +
+                `<input id="plCatEditarInput" maxlength="60" autocomplete="off" value="${escapeHtml(c.nombre)}" />` +
+                `<button type="button" data-cat-pl="${indice}" data-accion-cat="guardarNombre">Guardar</button>` +
+                `</div>` +
+                `<div class="pl-acciones">${boton("cancelar", "Cancelar")}</div>`;
+            } else if (edicion) {
+              const nota =
+                c.activo === false && abiertos
+                  ? `<div class="hint" style="margin: 6px 0 0">Se podrá eliminar cuando ${abiertos === 1 ? "su pedido sin cerrar esté cerrado" : "sus " + abiertos + " pedidos sin cerrar estén cerrados"}.</div>`
+                  : "";
+              cuerpo =
+                nota +
+                `<div class="pl-acciones">` +
+                boton("editar", "Editar") +
+                (c.activo === false
+                  ? boton("reactivar", "Reactivar") +
+                    boton(
+                      "eliminar",
+                      "Eliminar",
+                      true,
+                      abiertos ? " disabled" : "",
+                    )
+                  : boton("desactivar", "Desactivar")) +
+                `</div>`;
+            }
+            return (
+              `<div class="pl-tarjeta">` +
+              `<div class="pl-cabecera"><strong>${escapeHtml(c.nombre)}</strong>` +
+              `<span class="pl-fecha">${c.pedidos} ${c.pedidos === 1 ? "pedido" : "pedidos"}${abiertos ? " · " + abiertos + " sin cerrar" : ""}</span>` +
+              (c.activo === false
+                ? '<span class="pl-distintivo">Inactivo</span>'
+                : "") +
+              `</div>` +
+              cuerpo +
+              `</div>`
+            );
+          })
+          .join("");
+        const input = document.getElementById("plCatEditarInput");
+        if (input) {
+          input.focus();
+          input.select();
+        }
+      }
+
+      document
+        .getElementById("plCatBuscar")
+        .addEventListener("input", renderPlCatalogo);
+
+      function _guardarCatalogoPl(datos, boton, alTerminar) {
+        boton.disabled = true;
+        llamarAPI(
+          "guardarCatalogoPedido",
+          Object.assign({ tipo: plSeccionCl }, datos),
+        )
+          .then(function (res) {
+            boton.disabled = false;
+            if (res.sesionVencida) return;
+            if (!res.success) {
+              mostrarModalAviso(res.message, "No se pudo guardar");
+              return;
+            }
+            if (alTerminar) alTerminar(res);
+            cargarCatalogoPl();
+          })
+          .catch(function (err) {
+            boton.disabled = false;
+            mostrarModalAviso("Error de conexión: " + err.message, "Error");
+          });
+      }
+
+      function crearItemCatalogoPl() {
+        const input = document.getElementById("plCatNuevo");
+        const nombre = input.value.trim().replace(/\s+/g, " ");
+        if (!nombre) return;
+        _guardarCatalogoPl(
+          { accion: "crear", nombre },
+          document.getElementById("btnPlCatNuevo"),
+          function () {
+            input.value = "";
+          },
+        );
+      }
+
+      document
+        .getElementById("plCatNuevo")
+        .addEventListener("keydown", function (e) {
+          if (e.key === "Enter") crearItemCatalogoPl();
+        });
+
+      function _renombrarItemCatalogoPl(c, boton) {
+        const input = document.getElementById("plCatEditarInput");
+        const nuevo = input ? input.value.trim().replace(/\s+/g, " ") : "";
+        if (!nuevo) return;
+        if (nuevo === c.nombre) {
+          plCatEditando = -1;
+          renderPlCatalogo();
+          return;
+        }
+        const t = PL_CAT_TIPOS[plSeccionCl];
+        pedirConfirmarPl(
+          "Cambiar nombre",
+          '"' +
+            c.nombre +
+            '" pasa a llamarse "' +
+            nuevo +
+            '" para los pedidos nuevos. ' +
+            (c.pedidos
+              ? "Los " +
+                c.pedidos +
+                (c.pedidos === 1 ? " pedido" : " pedidos") +
+                " que ya l" +
+                t.o +
+                " tienen, sus EAN y sus registros conservan el nombre viejo."
+              : ""),
+          "Guardar",
+          false,
+          function () {
+            _guardarCatalogoPl(
+              { accion: "renombrar", nombre: c.nombre, nuevoNombre: nuevo },
+              boton,
+            );
+          },
+        );
+      }
+
+      document
+        .getElementById("plCatLista")
+        .addEventListener("keydown", function (e) {
+          if (e.key === "Enter" && e.target.id === "plCatEditarInput") {
+            const items = plCatalogo.catalogo[plSeccionCl] || [];
+            const c = items[plCatEditando];
+            const boton = document.querySelector(
+              '[data-accion-cat="guardarNombre"]',
+            );
+            if (c && boton) _renombrarItemCatalogoPl(c, boton);
+          }
+          if (e.key === "Escape" && e.target.id === "plCatEditarInput") {
+            plCatEditando = -1;
+            renderPlCatalogo();
+          }
+        });
+
+      document
+        .getElementById("plCatLista")
+        .addEventListener("click", function (e) {
+          const boton = e.target.closest("[data-cat-pl]");
+          if (!boton || !plCatalogo) return;
+          const items = plCatalogo.catalogo[plSeccionCl] || [];
+          const c = items[Number(boton.dataset.catPl)];
+          if (!c) return;
+          const accion = boton.dataset.accionCat;
+          const t = PL_CAT_TIPOS[plSeccionCl];
+          if (accion === "editar" || accion === "cancelar") {
+            plCatEditando = accion === "editar" ? items.indexOf(c) : -1;
+            renderPlCatalogo();
+            return;
+          }
+          if (accion === "guardarNombre") {
+            _renombrarItemCatalogoPl(c, boton);
+            return;
+          }
+          if (accion === "reactivar") {
+            _guardarCatalogoPl(
+              { accion: "reactivar", nombre: c.nombre },
+              boton,
+            );
+            return;
+          }
+          if (accion === "eliminar") {
+            pedirConfirmarPl(
+              "Eliminar",
+              '"' +
+                c.nombre +
+                '" sale de la lista y no se puede deshacer (habría que crearl' +
+                t.o +
+                " de nuevo). " +
+                (c.pedidos
+                  ? "Sus pedidos cerrados y sus registros conservan el nombre."
+                  : ""),
+              "Eliminar",
+              true,
+              function () {
+                _guardarCatalogoPl(
+                  { accion: "eliminar", nombre: c.nombre },
+                  boton,
+                );
+              },
+            );
+            return;
+          }
+          const abiertos = c.pedidosAbiertos || 0;
+          pedirConfirmarPl(
+            "Desactivar",
+            '"' +
+              c.nombre +
+              '" dejará de salir al crear y pegar pedidos. ' +
+              (abiertos
+                ? abiertos === 1
+                  ? "Está en 1 pedido sin cerrar: se sigue trabajando normalmente. "
+                  : "Está en " +
+                    abiertos +
+                    " pedidos sin cerrar: se siguen trabajando normalmente. "
+                : "Sus pedidos no cambian. ") +
+              "Se puede reactivar.",
+            "Desactivar",
+            true,
+            function () {
+              _guardarCatalogoPl(
                 { accion: "desactivar", nombre: c.nombre },
                 boton,
               );
