@@ -417,6 +417,122 @@
         background: var(--gv-platinum);
         box-shadow: inset 0 0 0 1px var(--gv-borde);
       }
+
+      /* ===== Pedido por etapas (tarjeta de Planeación) ===== */
+      .pl-tarjeta.pl-etapas {
+        border-color: var(--gv-aquamarine);
+        border-left: 5px solid var(--gv-aquamarine);
+        background: var(--gv-white);
+      }
+      .pl-etapas .pl-distintivo + .pl-distintivo {
+        margin-left: 0;
+      }
+      .pl-distintivo.pl-dist-etapas {
+        background: var(--gv-aquamarine);
+        color: var(--gv-black);
+      }
+      .pl-cifras {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin: 10px 0;
+      }
+      .pl-cifra {
+        background: var(--gv-superficie-alt);
+        border: 1px solid var(--gv-borde);
+        border-radius: 8px;
+        padding: 8px 10px;
+      }
+      .pl-cifra-valor {
+        display: block;
+        font-size: 18px;
+        font-weight: 700;
+      }
+      .pl-cifra-label {
+        display: block;
+        font-size: 11px;
+        color: var(--gv-texto-suave);
+        margin-top: 1px;
+      }
+      .pl-cifra-carga {
+        background: var(--gv-celeste);
+        border-color: var(--gv-aquamarine);
+      }
+      .pl-cifra-carga .pl-cifra-label {
+        color: var(--gv-jet);
+      }
+      .pl-avance-total {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        font-size: var(--gv-cuerpo-sm);
+        margin-bottom: 4px;
+      }
+      .pl-avance-total strong {
+        font-size: 13px;
+      }
+      .pl-barra-etapas {
+        display: flex;
+        gap: 3px;
+        height: 12px;
+        margin-bottom: 8px;
+      }
+      .pl-seg {
+        flex: 1;
+        background: var(--gv-platinum);
+        border-radius: 3px;
+        overflow: hidden;
+      }
+      .pl-seg:first-child {
+        border-radius: 6px 3px 3px 6px;
+      }
+      .pl-seg:last-child {
+        border-radius: 3px 6px 6px 3px;
+      }
+      .pl-seg:only-child {
+        border-radius: 6px;
+      }
+      .pl-seg > span {
+        display: block;
+        height: 100%;
+        background: var(--gv-aqua-profundo);
+      }
+      .pl-lineas-etapa {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .pl-linea-etapa {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 5px 0;
+        border-top: 1px dashed var(--gv-borde);
+        font-size: 13px;
+      }
+      .pl-linea-etapa:first-child {
+        border-top: 0;
+      }
+      .pl-linea-num {
+        color: var(--gv-texto-suave);
+        font-weight: 700;
+        margin-right: 4px;
+      }
+      .pl-linea-cuenta {
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .pl-linea-cuenta small {
+        color: var(--gv-texto-suave);
+        margin-left: 4px;
+      }
+      .pl-linea-etapa.pl-completa .pl-linea-cuenta {
+        color: var(--gv-aqua-profundo);
+        font-weight: 700;
+      }
+      .pl-linea-etapa.pl-sin-avance .pl-linea-cuenta {
+        color: var(--gv-texto-suave);
+      }
       .pl-sublineas {
         display: flex;
         flex-wrap: wrap;
@@ -8387,6 +8503,59 @@
         });
       }
 
+      // Pedido por etapas: dos cifras (meta por etapa y carga de trabajo),
+      // barra partida en un segmento por etapa y una línea por etapa. Cada
+      // etapa suma como máximo su meta. Sin etapas en la respuesta, nada.
+      function _bloqueEtapasPl(p) {
+        const etapas = p.etapas || [];
+        if (!p.porEtapas || !etapas.length) return "";
+        const n = etapas.length;
+        const metaDe = (e) => e.meta || p.unidadesPedidas || 0;
+        const hechoDe = (e) => Math.min(e.procesadas || 0, metaDe(e));
+        const carga = etapas.reduce((s, e) => s + metaDe(e), 0);
+        const hecho = etapas.reduce((s, e) => s + hechoDe(e), 0);
+        const pct = carga ? Math.round((hecho / carga) * 100) : 0;
+        const segmentos = etapas
+          .map((e) => {
+            const ancho = metaDe(e) ? (hechoDe(e) / metaDe(e)) * 100 : 0;
+            return (
+              `<div class="pl-seg" title="${escapeHtml(e.nombre)}: ${_fmtUnidades(e.procesadas)} / ${_fmtUnidades(metaDe(e))}">` +
+              `<span style="width: ${ancho}%"></span></div>`
+            );
+          })
+          .join("");
+        const lineas = etapas
+          .map((e, i) => {
+            const meta = metaDe(e);
+            const completa = meta > 0 && (e.procesadas || 0) >= meta;
+            const pctEtapa = meta ? Math.round((hechoDe(e) / meta) * 100) : 0;
+            const clase = completa
+              ? " pl-completa"
+              : !e.procesadas
+                ? " pl-sin-avance"
+                : "";
+            return (
+              `<li class="pl-linea-etapa${clase}">` +
+              `<span><span class="pl-linea-num">${i + 1}.</span>${escapeHtml(e.nombre)}</span>` +
+              `<span class="pl-linea-cuenta">${_fmtUnidades(e.procesadas)} / ${_fmtUnidades(meta)}` +
+              `<small>${completa ? "✓" : pctEtapa + " %"}</small></span></li>`
+            );
+          })
+          .join("");
+        return (
+          `<div class="pl-cifras">` +
+          `<div class="pl-cifra"><span class="pl-cifra-valor">${_fmtUnidades(p.unidadesPedidas)}</span>` +
+          `<span class="pl-cifra-label">Pedidas (meta por etapa)</span></div>` +
+          `<div class="pl-cifra pl-cifra-carga"><span class="pl-cifra-valor">${_fmtUnidades(carga)}</span>` +
+          `<span class="pl-cifra-label">Carga de trabajo · ${_fmtUnidades(p.unidadesPedidas)} × ${n} ${n === 1 ? "etapa" : "etapas"}</span></div>` +
+          `</div>` +
+          `<div class="pl-avance-total"><span>Avance total</span>` +
+          `<strong>${_fmtUnidades(hecho)} / ${_fmtUnidades(carga)} · ${pct} %</strong></div>` +
+          `<div class="pl-barra-etapas">${segmentos}</div>` +
+          `<ol class="pl-lineas-etapa">${lineas}</ol>`
+        );
+      }
+
       function _tarjetaPlPedido(p, indice) {
         // Un campo que difiere entre sublíneas sale como "Varios" en la
         // cabecera y con su valor en cada sublínea.
@@ -8422,12 +8591,17 @@
         const clasificacion = dif.clasificacion
           ? "Varias clasificaciones"
           : escapeHtml(p.clasificacion);
+        // Por etapas: las unidades van en las cifras del bloque de etapas.
+        const bloqueEtapas = _bloqueEtapasPl(p);
         const datos = p.soloEnValidacion
           ? ""
           : `<div>${cliente}</div>` +
             `<div class="hint" style="margin: 2px 0 0">${evento} · ${clasificacion}` +
-            (p.unidadesPedidas ? ` · ${p.unidadesPedidas} unidades` : "") +
-            `</div>`;
+            (p.unidadesPedidas && !bloqueEtapas
+              ? ` · ${p.unidadesPedidas} unidades`
+              : "") +
+            `</div>` +
+            bloqueEtapas;
         const alertas = p.alertas
           .map((a) => `<div class="msg warn">${escapeHtml(a)}</div>`)
           .join("");
@@ -8450,10 +8624,12 @@
           ? `<div class="pl-acciones">${botones}</div>`
           : "";
         return (
-          `<div class="pl-tarjeta">` +
+          `<div class="pl-tarjeta${p.porEtapas ? " pl-etapas" : ""}">` +
           `<div class="pl-cabecera"><strong>Pedido ${escapeHtml(p.pedido)}</strong>` +
           `<span class="pl-fecha">${p.fecha ? escapeHtml(_textoFechaChip(p.fecha)) : "Sin fecha"}</span>` +
-          (p.porEtapas ? '<span class="pl-distintivo">Por etapas</span>' : "") +
+          (p.porEtapas
+            ? `<span class="pl-distintivo pl-dist-etapas">Por etapas${(p.etapas || []).length ? " · " + p.etapas.length : ""}</span>`
+            : "") +
           (p.actividad && plTipoPedidos !== "actividades"
             ? '<span class="pl-distintivo">Actividad</span>'
             : "") +
