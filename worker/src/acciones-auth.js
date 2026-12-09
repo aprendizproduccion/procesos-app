@@ -5,7 +5,6 @@ import {
   hashClave,
   verificarClave,
   firmarToken,
-  leerModoAuth,
   textosIguales,
   registrarFalloYEsperar,
   borrarIntentos,
@@ -47,32 +46,6 @@ async function _respuestaLogin(env, contenido) {
   };
 }
 
-// Formato viejo, sin cédula: { rol: "operario" } o { rol: "supervisor",
-// password } contra PASS_SUPERVISOR. Solo en modo mixto, para un index.html en
-// caché. No devuelve token. Sale en S4 junto con PASS_SUPERVISOR.
-async function _loginSinCedula(env, ip, rol, clave) {
-  if (rol === "planeacion" || (await leerModoAuth(env)) !== "mixto") {
-    return { success: false, message: "Escribe o escanea tu cédula." };
-  }
-  if (rol === "operario") return { success: true, rol };
-
-  const claveGuardada = env.PASS_SUPERVISOR || "";
-  if (!claveGuardada) {
-    return {
-      success: false,
-      message:
-        "No hay contraseña configurada para este rol. Contacta al administrador.",
-    };
-  }
-  const llave = "ip:" + (ip || "desconocida");
-  if (await textosIguales(clave, claveGuardada)) {
-    await borrarIntentos(env, [llave]);
-    return { success: true, rol };
-  }
-  await registrarFalloYEsperar(env, [llave]);
-  return { success: false, message: "Contraseña incorrecta." };
-}
-
 export const accionesAuth = {
   // Pública. Muestra el nombre en el login antes de pedir la contraseña. Solo
   // dice si la cédula está activa en Operarios, no si tiene cuenta.
@@ -100,7 +73,11 @@ export const accionesAuth = {
     if (rol !== "operario" && !ROLES_CON_CLAVE.includes(rol)) {
       return { success: false, message: "Rol inválido." };
     }
-    if (!cedula) return _loginSinCedula(env, ip, rol, clave);
+    // Sin cédula = index.html anterior a C2 (login viejo, retirado en C3 con
+    // PASS_SUPERVISOR). Se responde sin tocar intentos ni contraseñas.
+    if (!cedula) {
+      return { success: false, message: "Escribe o escanea tu cédula." };
+    }
 
     if (rol === "operario") {
       const persona = await _personaActiva(env, cedula);
