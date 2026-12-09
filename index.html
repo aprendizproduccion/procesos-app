@@ -2790,12 +2790,20 @@
             <button
               type="button"
               class="chip-estado"
-              data-filtro-cl="duplicados"
+              data-filtro-cl="activos"
               aria-pressed="false"
-              onclick="cambiarFiltroPlClientes('duplicados')"
+              onclick="cambiarFiltroPlClientes('activos')"
             >
-              Escritos de varias formas
-              <span class="pl-conteo" id="plConteoDuplicados"></span>
+              Activos <span class="pl-conteo" id="plConteoActivos"></span>
+            </button>
+            <button
+              type="button"
+              class="chip-estado"
+              data-filtro-cl="inactivos"
+              aria-pressed="false"
+              onclick="cambiarFiltroPlClientes('inactivos')"
+            >
+              Inactivos <span class="pl-conteo" id="plConteoInactivos"></span>
             </button>
           </div>
         </div>
@@ -10943,7 +10951,7 @@
         plFiltroClientes = "";
         _marcarChipsPl("data-filtro-cl", "");
         plClientes = [];
-        ["plConteoClientes", "plConteoDuplicados"].forEach(
+        ["plConteoClientes", "plConteoActivos", "plConteoInactivos"].forEach(
           (id) => (document.getElementById(id).textContent = ""),
         );
         document.getElementById("plClientesNota").textContent = "";
@@ -10980,10 +10988,10 @@
                 : "");
             document.getElementById("plConteoClientes").textContent =
               "(" + plClientes.length + ")";
-            document.getElementById("plConteoDuplicados").textContent =
-              "(" +
-              plClientes.filter((c) => c.variantes.length > 1).length +
-              ")";
+            document.getElementById("plConteoActivos").textContent =
+              "(" + plClientes.filter((c) => c.activo === true).length + ")";
+            document.getElementById("plConteoInactivos").textContent =
+              "(" + plClientes.filter((c) => c.activo === false).length + ")";
             renderPlClientes();
           })
           .catch(function (err) {
@@ -11001,7 +11009,9 @@
           document.getElementById("plClienteBuscar").value,
         );
         const lista = plClientes.filter(function (c) {
-          if (plFiltroClientes === "duplicados" && c.variantes.length < 2)
+          if (plFiltroClientes === "activos" && c.activo !== true)
+            return false;
+          if (plFiltroClientes === "inactivos" && c.activo !== false)
             return false;
           if (!clave) return true;
           // El nombre cuenta aparte: un cliente de la tabla sin pedidos no
