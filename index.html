@@ -1200,19 +1200,6 @@
         background: var(--gv-celeste);
         border-color: var(--gv-aquamarine);
       }
-      .pp-motivos {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin-bottom: 14px;
-      }
-      .pp-motivos .chip-estado {
-        min-height: 44px;
-      }
-      .pp-motivos .pp-ver-todos {
-        border-style: dashed;
-        color: var(--gv-texto-suave);
-      }
       .pp-item {
         border: 1px solid var(--gv-borde);
         border-radius: 8px;
@@ -2059,9 +2046,17 @@
         </button>
       </div>
 
-      <label>Motivo</label>
-      <div id="ppOpMotivos" class="pp-motivos">
-        <p class="hint" style="margin: 0">Elige primero Paro o Permiso.</p>
+      <label for="ppOpMotivo">Motivo</label>
+      <div class="campo-sugerencias">
+        <input
+          id="ppOpMotivo"
+          type="search"
+          autocomplete="off"
+          enterkeyhint="done"
+          placeholder="Elige primero Paro o Permiso"
+          disabled
+        />
+        <div id="sugPpOpMotivo" class="lista-sugerencias" role="listbox"></div>
       </div>
 
       <label for="ppOpObservacion">Observación (opcional)</label>
@@ -7158,7 +7153,6 @@
       // los suyos con horas encadenadas; el administrativo ve los envíos,
       // registra por otro, administra los motivos y limpia meses viejos.
 
-      const PP_MOTIVOS_VISIBLES = 5;
       // Misma vigencia de la hora marcada que en Registro (VIGENCIA_CAPTURA_MIN).
       const PP_VIGENCIA_CAPTURA_MIN = 25;
       const PP_URL_SHEETJS =
@@ -7166,8 +7160,6 @@
 
       const ppOp = {
         tipo: "",
-        motivoId: null,
-        verTodos: false,
         datos: null,
         horaCaptura: "",
         capturaEn: 0,
@@ -7217,11 +7209,10 @@
       function abrirParosOperario() {
         document.getElementById("vistaParosOperario").style.display = "block";
         ppOp.tipo = "";
-        ppOp.motivoId = null;
-        ppOp.verTodos = false;
         ppOp.horaCaptura = "";
         ppOp.capturaEn = 0;
         ppOp.idEnvio = null;
+        document.getElementById("ppOpMotivo").value = "";
         document.getElementById("ppOpObservacion").value = "";
         _msgParos("ppOpAlerta", "", "");
         _msgParos("ppOpAlertaEnvio", "", "");
@@ -7285,9 +7276,9 @@
       function elegirTipoParoOp(tipo) {
         if (ppOp.tipo !== tipo) {
           ppOp.tipo = tipo;
-          ppOp.motivoId = null;
-          ppOp.verTodos = false;
           ppOp.idEnvio = null;
+          // Cada tipo tiene su lista: el motivo escrito ya no vale.
+          document.getElementById("ppOpMotivo").value = "";
         }
         _pintarTiposParoOp();
         _pintarMotivosParoOp();
@@ -7301,46 +7292,31 @@
           });
       }
 
-      function elegirMotivoParoOp(id) {
-        ppOp.motivoId = id;
-        ppOp.idEnvio = null;
-        _pintarMotivosParoOp();
+      // Motivo con el mismo buscador de los demás módulos: al enfocarlo
+      // despliega la lista completa (en el orden de Motivos) y al escribir
+      // filtra sin tildes ni mayúsculas. Al enviar se resuelve a su id.
+      function _listaMotivosParoOp() {
+        const lista =
+          (ppOp.datos && ppOp.datos.motivos && ppOp.datos.motivos[ppOp.tipo]) || [];
+        return lista.map((m) => ({
+          valor: m.nombre,
+          clave: normalizarPedido(m.nombre),
+          id: m.id,
+        }));
       }
 
-      function verTodosMotivosParoOp() {
-        ppOp.verTodos = true;
-        _pintarMotivosParoOp();
+      function _motivoElegidoParoOp() {
+        const clave = normalizarPedido(document.getElementById("ppOpMotivo").value);
+        if (!clave) return null;
+        return _listaMotivosParoOp().find((m) => m.clave === clave) || null;
       }
 
       function _pintarMotivosParoOp() {
-        const cont = document.getElementById("ppOpMotivos");
-        if (!ppOp.tipo) {
-          cont.innerHTML = '<p class="hint" style="margin: 0">Elige primero Paro o Permiso.</p>';
-          return;
-        }
-        const lista =
-          (ppOp.datos && ppOp.datos.motivos && ppOp.datos.motivos[ppOp.tipo]) || [];
-        if (!lista.length) {
-          cont.innerHTML = '<p class="hint" style="margin: 0">Cargando motivos…</p>';
-          return;
-        }
-        let visibles = lista;
-        const recortar = !ppOp.verTodos && lista.length > PP_MOTIVOS_VISIBLES;
-        if (recortar) {
-          visibles = lista.slice(0, PP_MOTIVOS_VISIBLES);
-          const elegido = lista.find((m) => m.id === ppOp.motivoId);
-          if (elegido && !visibles.includes(elegido)) visibles = visibles.concat([elegido]);
-        }
-        cont.innerHTML =
-          visibles
-            .map(
-              (m) =>
-                `<button type="button" class="chip-estado" aria-pressed="${m.id === ppOp.motivoId}" onclick="elegirMotivoParoOp(${Number(m.id)})">${escapeHtml(m.nombre)}</button>`,
-            )
-            .join("") +
-          (recortar
-            ? `<button type="button" class="chip-estado pp-ver-todos" onclick="verTodosMotivosParoOp()">Ver todos (${lista.length})</button>`
-            : "");
+        const input = document.getElementById("ppOpMotivo");
+        input.disabled = !ppOp.tipo;
+        input.placeholder = ppOp.tipo
+          ? "Busca o elige el motivo"
+          : "Elige primero Paro o Permiso";
       }
 
       function _pintarHorasParoOp() {
@@ -7373,7 +7349,8 @@
       function enviarParoOperario() {
         if (ppOp.ocupado) return;
         if (!ppOp.tipo) return _msgParos("ppOpAlertaEnvio", "warn", "Elige Paro o Permiso.");
-        if (!ppOp.motivoId) return _msgParos("ppOpAlertaEnvio", "warn", "Elige un motivo.");
+        const motivo = _motivoElegidoParoOp();
+        if (!motivo) return _msgParos("ppOpAlertaEnvio", "warn", "Elige un motivo de la lista.");
         if (!ppOp.horaCaptura) {
           return _msgParos(
             "ppOpAlertaEnvio",
@@ -7401,7 +7378,7 @@
         btn.innerHTML = '<span class="spinner"></span>';
         llamarAPI("submitParoOperario", {
           tipo: ppOp.tipo,
-          motivoId: ppOp.motivoId,
+          motivoId: motivo.id,
           observacion: document.getElementById("ppOpObservacion").value,
           horaCaptura: ppOp.horaCaptura,
           idEnvio: ppOp.idEnvio,
@@ -7413,8 +7390,7 @@
               return;
             }
             ppOp.tipo = "";
-            ppOp.motivoId = null;
-            ppOp.verTodos = false;
+            document.getElementById("ppOpMotivo").value = "";
             ppOp.horaCaptura = "";
             ppOp.capturaEn = 0;
             ppOp.idEnvio = null;
@@ -8138,6 +8114,17 @@
 
       activarSugerenciasPedido("ppEnvOperario", "sugPpEnvOperario", null, () => ppOperariosLista);
       activarSugerenciasPedido(
+        "ppOpMotivo",
+        "sugPpOpMotivo",
+        null,
+        _listaMotivosParoOp,
+        true,
+      );
+      // Otro motivo es otro envío: no se reusa el idEnvio de un intento anterior.
+      document.getElementById("ppOpMotivo").addEventListener("input", function () {
+        ppOp.idEnvio = null;
+      });
+      activarSugerenciasPedido(
         "ppRegOperario",
         "sugPpRegOperario",
         alElegirOperarioParos,
@@ -8240,6 +8227,8 @@
           "vistaClientesPlaneacion",
           "vistaUsuariosPlaneacion",
           "vistaProcesosPlaneacion",
+          "vistaParosOperario",
+          "vistaParosAdmin",
         ].forEach((id) => {
           document.getElementById(id).style.display = "none";
         });
