@@ -2197,16 +2197,38 @@
 
         <!-- Registrar por otro -->
         <div id="ppTabRegistrar" style="display: none">
-          <label for="ppRegOperario">Operario</label>
-          <div class="campo-sugerencias">
-            <input
-              id="ppRegOperario"
-              type="search"
-              autocomplete="off"
-              placeholder="Busca por nombre o cédula"
-            />
-            <div id="sugPpRegOperario" class="lista-sugerencias" role="listbox"></div>
+          <p class="hint" style="margin-top: 0">
+            Agrega un equipo completo o personas una por una: el paro se
+            registra igual para todas (paro de banda).
+          </p>
+          <div class="row2">
+            <div>
+              <label for="ppRegEquipo">Agregar equipo completo</label>
+              <div class="add-row">
+                <select id="ppRegEquipo">
+                  <option value="">Elige un equipo</option>
+                </select>
+                <button type="button" onclick="agregarEquipoParos()">+ Equipo</button>
+              </div>
+            </div>
+            <div>
+              <label for="ppRegOperario">Agregar individual</label>
+              <div class="add-row">
+                <div class="campo-sugerencias">
+                  <input
+                    id="ppRegOperario"
+                    type="search"
+                    autocomplete="off"
+                    enterkeyhint="done"
+                    placeholder="Nombre o cédula"
+                  />
+                  <div id="sugPpRegOperario" class="lista-sugerencias" role="listbox"></div>
+                </div>
+                <button type="button" onclick="agregarOperarioParos()">+ Individual</button>
+              </div>
+            </div>
           </div>
+          <div id="ppRegChips" style="margin-top: 10px"></div>
           <div id="ppRegJornada"></div>
           <div id="ppRegFormulario" style="display: none">
             <div class="row2">
@@ -7171,7 +7193,9 @@
         idEnvio: null,
         ocupado: false,
       };
-      const ppReg = { cedula: "", jornada: null, inicioEditado: false, idEnvio: null };
+      // cedulas: las personas elegidas (chips); jornadas: su jornada del día
+      // por cédula. carga: número de la última lectura, para ignorar las viejas.
+      const ppReg = { cedulas: [], jornadas: {}, inicioEditado: false, idEnvio: null, carga: 0 };
       let ppOperariosLista = []; // [{ valor, clave, cedula, nombre, turno }]
       let ppMotivosAdmin = []; // todos, con inactivos
       let ppEnviosActuales = [];
@@ -7460,7 +7484,13 @@
         });
         document.getElementById("ppBtnExcel").style.display = tab === "envios" ? "" : "none";
         _msgParos("ppAdmAlerta", "", "");
+        // Al salir de la pestaña (o al volver a abrir el módulo) no queda
+        // nadie elegido de antes.
         if (tab === "registrar") _prepararTabRegistrarParos();
+        else _limpiarRegistrarParos();
+        // Al volver a Envíos se repite la última búsqueda: así aparece lo que
+        // se acaba de registrar o eliminar.
+        if (tab === "envios" && ppEnviosFiltro) buscarEnviosParos();
         if (tab === "motivos") _cargarMotivosParosAdmin();
         if (tab === "limpieza") cargarLimpiezaParos();
       }
@@ -7477,12 +7507,19 @@
                 cedula: o.cedula,
                 nombre: o.nombre,
                 turno: o.turno,
+                equipo: o.equipo,
               };
             });
             const turnos = [...new Set(ppOperariosLista.map((o) => o.turno).filter(Boolean))].sort();
             document.getElementById("ppEnvTurno").innerHTML =
               '<option value="">Todos</option>' +
               turnos.map((t) => `<option>${escapeHtml(t)}</option>`).join("");
+            const equipos = [...new Set(ppOperariosLista.map((o) => o.equipo).filter(Boolean))].sort(
+              (a, b) => a.localeCompare(b, "es"),
+            );
+            document.getElementById("ppRegEquipo").innerHTML =
+              '<option value="">Elige un equipo</option>' +
+              equipos.map((e) => `<option>${escapeHtml(e)}</option>`).join("");
           })
           .catch(function (err) {
             console.error("Paros: operarios —", err.message);
@@ -7744,78 +7781,233 @@
           tipo === "permiso" ? "" : "none";
       }
 
-      function alElegirOperarioParos() {
-        const cedula = _cedulaOperarioParos(document.getElementById("ppRegOperario").value);
-        if (!cedula) return;
-        ppReg.cedula = cedula;
+      function _limpiarRegistrarParos() {
+        ppReg.cedulas = [];
+        ppReg.jornadas = {};
         ppReg.inicioEditado = false;
         ppReg.idEnvio = null;
+        ppReg.carga++;
+        document.getElementById("ppRegOperario").value = "";
+        document.getElementById("ppRegEquipo").value = "";
         document.getElementById("ppRegInicio").value = "";
         document.getElementById("ppRegFin").value = "";
+        document.getElementById("ppRegObservacion").value = "";
+        document.getElementById("ppRegMotivo").value = "";
+        document.getElementById("ppRegChips").innerHTML = "";
+        document.getElementById("ppRegJornada").innerHTML = "";
+        document.getElementById("ppRegFormulario").style.display = "none";
         _msgParos("ppRegAlerta", "", "");
+      }
+
+      // Cambia la lista de personas: otro envío, y se vuelve a leer la jornada.
+      function _cambiarPersonasParos(cedulas) {
+        ppReg.cedulas = cedulas;
+        ppReg.idEnvio = null;
+        ppReg.inicioEditado = false;
+        Object.keys(ppReg.jornadas).forEach(function (c) {
+          if (!cedulas.includes(c)) delete ppReg.jornadas[c];
+        });
+        _msgParos("ppRegAlerta", "", "");
+        _pintarChipsParos();
+        if (!cedulas.length) {
+          ppReg.carga++;
+          document.getElementById("ppRegJornada").innerHTML = "";
+          document.getElementById("ppRegFormulario").style.display = "none";
+          document.getElementById("ppRegInicio").value = "";
+          return;
+        }
         cargarJornadaParos();
       }
 
+      function agregarOperarioParos() {
+        const input = document.getElementById("ppRegOperario");
+        let cedula = _cedulaOperarioParos(input.value);
+        if (cedula === "") return;
+        if (cedula === null) {
+          // Parte del nombre o de la cédula: vale si coincide con una sola
+          // persona (misma búsqueda sin tildes ni mayúsculas de la lista).
+          const clave = normalizarPedido(input.value);
+          const coinciden = clave
+            ? ppOperariosLista.filter((o) => o.clave.includes(clave))
+            : [];
+          if (coinciden.length !== 1) {
+            return _msgParos(
+              "ppRegAlerta",
+              "warn",
+              coinciden.length > 1
+                ? "Hay " + coinciden.length + " personas con ese texto: elige una de la lista."
+                : "No hay ningún operario activo con ese nombre o cédula.",
+            );
+          }
+          cedula = coinciden[0].cedula;
+        }
+        input.value = "";
+        if (ppReg.cedulas.includes(cedula)) return;
+        _cambiarPersonasParos(ppReg.cedulas.concat([cedula]));
+      }
+
+      function agregarEquipoParos() {
+        const sel = document.getElementById("ppRegEquipo");
+        const equipo = sel.value;
+        if (!equipo) return;
+        sel.value = "";
+        const nuevas = ppOperariosLista
+          .filter((o) => o.equipo === equipo && !ppReg.cedulas.includes(o.cedula))
+          .map((o) => o.cedula);
+        if (!nuevas.length) return;
+        _cambiarPersonasParos(ppReg.cedulas.concat(nuevas));
+      }
+
+      function quitarOperarioParos(cedula) {
+        _cambiarPersonasParos(ppReg.cedulas.filter((c) => c !== cedula));
+      }
+
+      function _nombreOperarioParos(cedula) {
+        const o = ppOperariosLista.find((x) => x.cedula === cedula);
+        return o ? o.nombre : "CC " + cedula;
+      }
+
+      function _pintarChipsParos() {
+        const n = ppReg.cedulas.length;
+        document.getElementById("ppRegChips").innerHTML =
+          (n > 1 ? `<p class="hint" style="margin: 0 0 6px">${n} personas</p>` : "") +
+          ppReg.cedulas
+            .map(
+              (c) =>
+                `<span class="chip">${escapeHtml(_nombreOperarioParos(c))}<button type="button" title="Quitar" onclick="quitarOperarioParos('${escapeHtml(c)}')">×</button></span>`,
+            )
+            .join("");
+      }
+
+      // Misma clave que _claveHora del Worker: con un turno que cruza la
+      // medianoche, las horas antes del pivote van después.
+      function _claveHoraParos(hora, pivote) {
+        const h = String(hora || "");
+        return (pivote && h < pivote ? "1" : "0") + h;
+      }
+
       function cargarJornadaParos() {
-        if (!ppReg.cedula) return;
+        if (!ppReg.cedulas.length) return;
+        const carga = ++ppReg.carga;
+        const fecha = document.getElementById("ppRegFecha").value;
         const cont = document.getElementById("ppRegJornada");
         cont.innerHTML = '<p class="hint"><span class="spinner"></span> Cargando jornada…</p>';
-        llamarAPI("obtenerJornadaParos", {
-          cedula: ppReg.cedula,
-          fecha: document.getElementById("ppRegFecha").value,
-        })
-          .then(function (res) {
-            if (res.sesionVencida) return;
-            if (!res.success) {
+        Promise.all(
+          ppReg.cedulas.map((cedula) => llamarAPI("obtenerJornadaParos", { cedula, fecha })),
+        )
+          .then(function (resps) {
+            if (carga !== ppReg.carga) return; // llegó otra lectura después
+            if (resps.some((r) => r.sesionVencida)) return;
+            const fallo = resps.find((r) => !r.success);
+            if (fallo) {
               cont.innerHTML = "";
               document.getElementById("ppRegFormulario").style.display = "none";
-              return _msgParos("ppAdmAlerta", "err", res.message);
+              return _msgParos("ppRegAlerta", "err", fallo.message);
             }
-            ppReg.jornada = res;
+            ppReg.jornadas = {};
+            resps.forEach((r) => (ppReg.jornadas[r.cedula] = r));
             document.getElementById("ppRegFormulario").style.display = "";
-            const turno =
-              res.turno +
-              (res.turnoInicio ? " (" + res.turnoInicio + (res.turnoFin ? "–" + res.turnoFin : "") + ")" : "");
-            cont.innerHTML =
-              `<div class="pp-item"><strong>Jornada del ${escapeHtml(_fechaTextoParos(res.fecha))}</strong> · ${escapeHtml(res.nombre)}` +
-              (turno.trim() ? ` · Turno ${escapeHtml(turno)}` : "") +
-              (res.items.length
-                ? res.items
-                    .map(
-                      (it) =>
-                        `<p class="hint">${escapeHtml(it.horaInicio)}–${escapeHtml(it.horaFinal)} · ${escapeHtml(it.descripcion)}${it.registradoPor ? " · registrado por " + escapeHtml(it.registradoPor) : ""}</p>`,
-                    )
-                    .join("")
-                : '<p class="hint">Sin nada registrado ese día.</p>') +
-              `<p style="margin: 8px 0 0"><strong>Última hora registrada: ${escapeHtml(res.ultimaHora || "—")}</strong> (${escapeHtml(res.ultimaDescripcion)})</p></div>`;
-            if (!ppReg.inicioEditado && res.ultimaHora) {
-              document.getElementById("ppRegInicio").value = res.ultimaHora;
+            cont.innerHTML = resps.length === 1 ? _jornadaUnaParos(resps[0]) : _jornadaVariasParos(resps);
+            if (!ppReg.inicioEditado) {
+              const ultima = _ultimaHoraGrupoParos(resps);
+              document.getElementById("ppRegInicio").value = ultima || "";
             }
           })
           .catch(function (err) {
+            if (carga !== ppReg.carga) return;
             cont.innerHTML = "";
-            _msgParos("ppAdmAlerta", "err", "Error de conexión: " + err.message);
+            _msgParos("ppRegAlerta", "err", "Error de conexión: " + err.message);
           });
       }
 
+      function _turnoTextoParos(r) {
+        return (
+          r.turno +
+          (r.turnoInicio ? " (" + r.turnoInicio + (r.turnoFin ? "–" + r.turnoFin : "") + ")" : "")
+        ).trim();
+      }
+
+      // Una persona: su jornada completa, como antes.
+      function _jornadaUnaParos(res) {
+        const turno = _turnoTextoParos(res);
+        return (
+          `<div class="pp-item"><strong>Jornada del ${escapeHtml(_fechaTextoParos(res.fecha))}</strong> · ${escapeHtml(res.nombre)}` +
+          (turno ? ` · Turno ${escapeHtml(turno)}` : "") +
+          (res.items.length
+            ? res.items
+                .map(
+                  (it) =>
+                    `<p class="hint">${escapeHtml(it.horaInicio)}–${escapeHtml(it.horaFinal)} · ${escapeHtml(it.descripcion)}${it.registradoPor ? " · registrado por " + escapeHtml(it.registradoPor) : ""}</p>`,
+                )
+                .join("")
+            : '<p class="hint">Sin nada registrado ese día.</p>') +
+          `<p style="margin: 8px 0 0"><strong>Última hora registrada: ${escapeHtml(res.ultimaHora || "—")}</strong> (${escapeHtml(res.ultimaDescripcion)})</p></div>`
+        );
+      }
+
+      // Varias personas: una línea por persona con su última hora.
+      function _jornadaVariasParos(resps) {
+        const horas = [...new Set(resps.map((r) => r.ultimaHora || ""))];
+        const ultima = _ultimaHoraGrupoParos(resps);
+        return (
+          `<div class="pp-item"><strong>Jornada del ${escapeHtml(_fechaTextoParos(resps[0].fecha))}</strong> · ${resps.length} personas` +
+          resps
+            .map((r) => {
+              const turno = _turnoTextoParos(r);
+              return `<p class="hint"><strong>${escapeHtml(r.nombre)}</strong>${turno ? " · " + escapeHtml(turno) : ""} · última hora ${escapeHtml(r.ultimaHora || "—")} (${escapeHtml(r.ultimaDescripcion)})</p>`;
+            })
+            .join("") +
+          (horas.length > 1
+            ? `<p style="margin: 8px 0 0"><strong>Las últimas horas no coinciden.</strong> La hora inicio quedó en la más tardía (${escapeHtml(ultima)}); cámbiala si hace falta.</p>`
+            : `<p style="margin: 8px 0 0"><strong>Última hora registrada: ${escapeHtml(ultima || "—")}</strong></p>`) +
+          "</div>"
+        );
+      }
+
+      // La más tardía del grupo, con la clave de la jornada de cada uno.
+      function _ultimaHoraGrupoParos(resps) {
+        let mejor = null;
+        resps.forEach(function (r) {
+          if (!r.ultimaHora) return;
+          const k = _claveHoraParos(r.ultimaHora, r.pivoteJornada);
+          if (!mejor || k > mejor.k) mejor = { k, hora: r.ultimaHora };
+        });
+        return mejor ? mejor.hora : "";
+      }
+
       function diaCompletoParos() {
-        const j = ppReg.jornada;
-        if (!j || !j.turnoInicio || !j.turnoFin) {
+        const js = ppReg.cedulas.map((c) => ppReg.jornadas[c]).filter(Boolean);
+        if (!js.length) return;
+        const sinTurno = js.filter((j) => !j.turnoInicio || !j.turnoFin);
+        if (sinTurno.length) {
           return _msgParos(
             "ppRegAlerta",
             "warn",
-            "Este operario no tiene un turno con hora de inicio y fin en el catálogo: escribe las horas a mano.",
+            (js.length === 1
+              ? "Este operario no tiene"
+              : sinTurno.map((j) => j.nombre).join(", ") + (sinTurno.length === 1 ? " no tiene" : " no tienen")) +
+              " un turno con hora de inicio y fin en el catálogo: escribe las horas a mano.",
           );
         }
-        document.getElementById("ppRegInicio").value = j.turnoInicio;
-        document.getElementById("ppRegFin").value = j.turnoFin;
+        const turnos = [...new Set(js.map((j) => j.turnoInicio + "–" + j.turnoFin))];
+        if (turnos.length > 1) {
+          return _msgParos(
+            "ppRegAlerta",
+            "warn",
+            "Las personas elegidas son de turnos distintos (" +
+              turnos.join(", ") +
+              "): registra el día completo por separado para cada turno.",
+          );
+        }
+        document.getElementById("ppRegInicio").value = js[0].turnoInicio;
+        document.getElementById("ppRegFin").value = js[0].turnoFin;
         ppReg.inicioEditado = true;
         _msgParos("ppRegAlerta", "", "");
       }
 
       function _datosRegistroParos() {
         return {
-          cedula: ppReg.cedula,
+          cedulas: ppReg.cedulas.slice(),
           fecha: document.getElementById("ppRegFecha").value,
           tipo: document.getElementById("ppRegTipo").value,
           motivoId: document.getElementById("ppRegMotivo").value,
@@ -7828,7 +8020,7 @@
       function prepararRegistroParoPorOtro() {
         if (ppAdmOcupado) return;
         const datos = _datosRegistroParos();
-        if (!datos.cedula) return _msgParos("ppRegAlerta", "warn", "Elige el operario.");
+        if (!datos.cedulas.length) return _msgParos("ppRegAlerta", "warn", "Agrega al menos un operario.");
         if (!datos.motivoId) return _msgParos("ppRegAlerta", "warn", "Elige un motivo.");
         if (!datos.horaInicio || !datos.horaFin) {
           return _msgParos("ppRegAlerta", "warn", "Escribe la hora de inicio y la de fin.");
@@ -7842,12 +8034,21 @@
             if (res.sesionVencida) return;
             if (!res.success) return _msgParos("ppRegAlerta", "err", res.message);
             const r = res.resumen;
-            let cuerpo = `<p>Se creará un <strong>${escapeHtml(_tipoTextoParos(r.tipo).toLowerCase())}</strong> para <strong>${escapeHtml(r.operario)}</strong> el ${escapeHtml(_fechaTextoParos(r.fecha))}, de <strong>${escapeHtml(r.horaInicio)} a ${escapeHtml(r.horaFin)}</strong> (${escapeHtml(_minTextoParos(r.duracionMin))}): ${escapeHtml(r.motivo)}.</p>`;
+            const nombres = r.operarios || [r.operario];
+            const quien =
+              nombres.length === 1
+                ? `<strong>${escapeHtml(nombres[0])}</strong>`
+                : `<strong>${nombres.length} personas</strong> (${escapeHtml(nombres.join(", "))})`;
+            let cuerpo = `<p>Se creará un <strong>${escapeHtml(_tipoTextoParos(r.tipo).toLowerCase())}</strong> para ${quien} el ${escapeHtml(_fechaTextoParos(r.fecha))}, de <strong>${escapeHtml(r.horaInicio)} a ${escapeHtml(r.horaFin)}</strong> (${escapeHtml(_minTextoParos(r.duracionMin))}): ${escapeHtml(r.motivo)}.</p>`;
             if (res.cruces && res.cruces.length) {
               cuerpo +=
-                '<div class="msg warn">Estas horas se cruzan con lo que ya tiene registrado:<br>' +
+                '<div class="msg warn">Estas horas se cruzan con lo que ya tienen registrado:<br>' +
                 res.cruces
-                  .map((c) => `${escapeHtml(c.horaInicio)}–${escapeHtml(c.horaFinal)} · ${escapeHtml(c.descripcion)}`)
+                  .map(
+                    (c) =>
+                      (nombres.length > 1 && c.operario ? `<strong>${escapeHtml(c.operario)}</strong>: ` : "") +
+                      `${escapeHtml(c.horaInicio)}–${escapeHtml(c.horaFinal)} · ${escapeHtml(c.descripcion)}`,
+                  )
                   .join("<br>") +
                 "</div>";
             }
@@ -7856,13 +8057,21 @@
             _abrirModalParos("Confirmar registro", cuerpo, "Registrar", false, function () {
               return llamarAPI("registrarParoPorOtro", conConfirmar).then(function (r2) {
                 if (r2.success) {
+                  // Las personas se quedan elegidas: un paro de banda suele
+                  // seguir con otro para el mismo grupo.
                   ppReg.idEnvio = null;
                   ppReg.inicioEditado = false;
                   document.getElementById("ppRegMotivo").value = "";
                   document.getElementById("ppRegObservacion").value = "";
                   document.getElementById("ppRegInicio").value = "";
                   document.getElementById("ppRegFin").value = "";
-                  _msgParos("ppRegAlerta", "ok", "Registrado para " + r.operario + ".");
+                  _msgParos(
+                    "ppRegAlerta",
+                    "ok",
+                    nombres.length === 1
+                      ? "Registrado para " + nombres[0] + "."
+                      : "Registrado para " + nombres.length + " personas.",
+                  );
                   cargarJornadaParos();
                 }
                 return r2;
@@ -8129,14 +8338,18 @@
       document.getElementById("ppOpMotivo").addEventListener("input", function () {
         ppOp.idEnvio = null;
       });
+      // Elegir una sugerencia (o Enter) agrega a la persona de una vez.
       activarSugerenciasPedido(
         "ppRegOperario",
         "sugPpRegOperario",
-        alElegirOperarioParos,
+        agregarOperarioParos,
         () => ppOperariosLista,
       );
       document.getElementById("ppRegOperario").addEventListener("keydown", function (e) {
-        if (e.key === "Enter") alElegirOperarioParos();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          agregarOperarioParos();
+        }
       });
 
 

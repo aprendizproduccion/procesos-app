@@ -41,6 +41,8 @@ const PATRON_FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const PATRON_MES = /^\d{4}-(0[1-9]|1[0-2])$/;
 const MAX_OBSERVACION = 300;
 const MAX_NOMBRE_MOTIVO = 60;
+// Registrar por otro: personas por envío (un equipo completo cabe de sobra).
+const MAX_PERSONAS_POR_OTRO = 60;
 // Envíos: rango máximo de fechas y tope de filas por consulta.
 const MAX_DIAS_ENVIOS = 366;
 const MAX_FILAS_ENVIOS = 20000;
@@ -456,13 +458,26 @@ export const accionesParos = {
     };
   },
 
-  // Paro o permiso por otra persona, con horas libres. Primero sin
-  // `confirmar`: devuelve el resumen y los cruces para el aviso. Con
-  // `confirmar: true` lo guarda. No mueve otros envíos (hora_inicio_auto = 0),
-  // igual que el registro del administrador.
+  // Paro o permiso por otras personas (una, varias o un equipo completo:
+  // paro de banda), con horas libres. Primero sin `confirmar`: devuelve el
+  // resumen y los cruces de cada persona para el aviso. Con `confirmar: true`
+  // guarda un paro por persona, todos o ninguno. No mueve otros envíos
+  // (hora_inicio_auto = 0), igual que el registro del administrador.
+  // Acepta `cedulas` (lista) y, por páginas viejas en caché, `cedula`.
   async registrarParoPorOtro(payload, env, ctx, ip, sesion) {
-    const op = await _operarioActivo(env, payload.cedula);
-    if (!op) throw new Error("Esa cédula no está activa como operario.");
+    const cedulas = [
+      ...new Set(
+        (Array.isArray(payload.cedulas) ? payload.cedulas : [payload.cedula])
+          .map((c) => String(c == null ? "" : c).trim())
+          .filter(Boolean),
+      ),
+    ];
+    if (cedulas.length === 0) throw new Error("Agrega al menos un operario.");
+    if (cedulas.length > MAX_PERSONAS_POR_OTRO) {
+      throw new Error(
+        "Máximo " + MAX_PERSONAS_POR_OTRO + " personas por envío.",
+      );
+    }
     const fecha = _validarFechaRegistro(payload.fecha);
     const tipo = _validarTipo(payload.tipo);
     const motivo = await _motivoValido(env, payload.motivoId, tipo);
@@ -470,28 +485,45 @@ export const accionesParos = {
     const horaInicio = _validarHora(payload.horaInicio, "hora de inicio");
     const horaFin = _validarHora(payload.horaFin, "hora de fin");
 
-    const turnoOp = await _turnoOperario(env, op.cedula);
-    const { duracionBrutaMin } = _calcularDuracionValidada(
-      horaInicio,
-      horaFin,
-      0,
-      { turno: turnoOp },
-    );
-    const items = await _jornadaOperario(env, op.cedula, fecha, turnoOp);
-    const cruces = _cruces(items, horaInicio, horaFin, turnoOp).map((it) => ({
-      descripcion: it.descripcion,
-      horaInicio: it.horaInicio,
-      horaFinal: it.horaFinal,
-    }));
+    // Cada persona con su turno: la duración y los cruces se miden en su
+    // propia jornada (un turno Noche cruza la medianoche).
+    const personas = [];
+    for (const cedula of cedulas) {
+      const op = await _operarioActivo(env, cedula);
+      if (!op) {
+        throw new Error("La cédula " + cedula + " no está activa como operario.");
+      }
+      const turnoOp = await _turnoOperario(env, op.cedula);
+      let duracionMin;
+      try {
+        duracionMin = _calcularDuracionValidada(horaInicio, horaFin, 0, {
+          turno: turnoOp,
+        }).duracionBrutaMin;
+      } catch (err) {
+        throw new Error(
+          (cedulas.length > 1 ? op.nombre + ": " : "") + err.message,
+        );
+      }
+      const items = await _jornadaOperario(env, op.cedula, fecha, turnoOp);
+      const cruces = _cruces(items, horaInicio, horaFin, turnoOp).map((it) => ({
+        operario: op.nombre,
+        descripcion: it.descripcion,
+        horaInicio: it.horaInicio,
+        horaFinal: it.horaFinal,
+      }));
+      personas.push({ op, duracionMin, cruces });
+    }
+    const cruces = [].concat(...personas.map((p) => p.cruces));
     const resumen = {
-      cedula: op.cedula,
-      operario: op.nombre,
+      cedulas: personas.map((p) => p.op.cedula),
+      operarios: personas.map((p) => p.op.nombre),
+      operario: personas.map((p) => p.op.nombre).join(", "),
       fecha,
       tipo,
       motivo: motivo.nombre,
       horaInicio,
       horaFin,
-      duracionMin: duracionBrutaMin,
+      duracionMin: personas[0].duracionMin,
     };
 
     if (payload.confirmar !== true) {
@@ -512,39 +544,49 @@ export const accionesParos = {
       };
     }
     try {
-      const insercion = await env.DB.prepare(
-        "INSERT INTO paros (fecha, cedula_operario, operario, turno, tipo, motivo_id, " +
-          "hora_inicio, hora_final, duracion_min, observacion, hora_inicio_auto, origen, " +
-          "registrado_por, registrado_por_cedula, creado_en) " +
-          "VALUES (?,?,?,?,?,?,?,?,?,?,0,'administrativo',?,?,?)",
-      )
-        .bind(
-          fecha,
-          op.cedula,
-          op.nombre,
-          op.turno,
-          tipo,
-          motivo.id,
-          horaInicio,
-          horaFin,
-          duracionBrutaMin,
-          observacion,
-          _nombreSesion(sesion),
-          sesion.cedula,
-          _ahoraISO(),
-        )
-        .run();
-      ctx.waitUntil(_pushParoNuevoYMarcar(env, insercion.meta.last_row_id));
+      const ahora = _ahoraISO();
+      const resultados = await env.DB.batch(
+        personas.map((p) =>
+          env.DB.prepare(
+            "INSERT INTO paros (fecha, cedula_operario, operario, turno, tipo, motivo_id, " +
+              "hora_inicio, hora_final, duracion_min, observacion, hora_inicio_auto, origen, " +
+              "registrado_por, registrado_por_cedula, creado_en) " +
+              "VALUES (?,?,?,?,?,?,?,?,?,?,0,'administrativo',?,?,?)",
+          ).bind(
+            fecha,
+            p.op.cedula,
+            p.op.nombre,
+            p.op.turno,
+            tipo,
+            motivo.id,
+            horaInicio,
+            horaFin,
+            p.duracionMin,
+            observacion,
+            _nombreSesion(sesion),
+            sesion.cedula,
+            ahora,
+          ),
+        ),
+      );
+      const ids = resultados.map((r) => r.meta.last_row_id);
+      // Uno tras otro: Apps Script toma un lock por fila.
+      ctx.waitUntil(
+        (async () => {
+          for (const id of ids) await _pushParoNuevoYMarcar(env, id);
+        })(),
+      );
       const respuesta = {
         success: true,
-        id: insercion.meta.last_row_id,
+        id: ids[0],
+        ids,
         resumen,
         cruces,
       };
       try {
         await _confirmarIdempotencia(env, huella, respuesta);
       } catch (errPostCommit) {
-        // No relanzamos: el paro ya es válido en D1.
+        // No relanzamos: los paros ya son válidos en D1.
       }
       return respuesta;
     } catch (err) {
