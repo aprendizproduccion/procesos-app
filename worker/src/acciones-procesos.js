@@ -891,6 +891,17 @@ async function _trasRecalculo(env, ctx, plan, cambiados) {
 
 // ---- M: registros con un proceso que ya no está en su pedido ----
 
+// Pendiente 19: los pedidos y procesos que se usaban para registrar paros se
+// retiraron de Pedidos y Procesos (los paros van ahora a su propio módulo).
+// Sus registros viejos se quedan como están y no son "por corregir": no hay a
+// dónde moverlos. Misma selección que claude/lista-paros-permisos-2026-12-09.md.
+const SQL_REGISTRO_PARO_RETIRADO =
+  "(lower(numero_pedido) LIKE 'paros por%' " +
+  "OR lower(trim(numero_pedido)) IN ('brigada', 'divulgacion de informacion', " +
+  "'reunion con lider', 'semana de la salud', 'presente', 'permiso', " +
+  "'permisos/incapacidades', 'llegada tarde') " +
+  "OR lower(proceso) IN ('paro por produccion', 'paro por insumos'))";
+
 // Grupos de registros (pedido + lower(proceso)) sin fila en `procesos` para
 // su pedido. Devuelve las combinaciones de pedidos que tienen procesos (con
 // los procesos del pedido como destinos) y aparte la cuenta de los que son de
@@ -903,7 +914,9 @@ async function _registrosFueraDelPedido(env) {
       "MIN(fecha) AS desde, MAX(fecha) AS hasta, " +
       "SUM(CASE WHEN anulado = 0 THEN unidades_procesadas_operario ELSE 0 END) AS u, " +
       "SUM(CASE WHEN anulado = 0 THEN COALESCE(tiempo_total, 0) ELSE 0 END) AS t " +
-      "FROM registros GROUP BY numero_pedido, lower(proceso), unidades_hora_estandar) g " +
+      "FROM registros WHERE NOT " +
+      SQL_REGISTRO_PARO_RETIRADO +
+      " GROUP BY numero_pedido, lower(proceso), unidades_hora_estandar) g " +
       "WHERE NOT EXISTS (SELECT 1 FROM procesos p WHERE p.numero_pedido = g.pedido " +
       "AND lower(p.nombre_proceso) = g.lp)",
   ).all();
