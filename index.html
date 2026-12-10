@@ -2213,18 +2213,16 @@
             </div>
             <div>
               <label for="ppRegOperario">Agregar individual</label>
-              <div class="add-row">
-                <div class="campo-sugerencias">
-                  <input
-                    id="ppRegOperario"
-                    type="search"
-                    autocomplete="off"
-                    enterkeyhint="done"
-                    placeholder="Nombre o cédula"
-                  />
-                  <div id="sugPpRegOperario" class="lista-sugerencias" role="listbox"></div>
-                </div>
-                <button type="button" onclick="agregarOperarioParos()">+ Individual</button>
+              <!-- Sin botón: elegir la sugerencia (o Enter) ya agrega a la persona. -->
+              <div class="campo-sugerencias">
+                <input
+                  id="ppRegOperario"
+                  type="search"
+                  autocomplete="off"
+                  enterkeyhint="done"
+                  placeholder="Nombre o cédula"
+                />
+                <div id="sugPpRegOperario" class="lista-sugerencias" role="listbox"></div>
               </div>
             </div>
           </div>
