@@ -11,6 +11,8 @@ import {
   _fechaJornada,
   _sqlClaveHora,
   _pivoteSql,
+  _sqlFinesJornada,
+  _bindsFinesJornada,
   _resolverPedido,
   _formasEan,
   _sqlEanReferente,
@@ -114,14 +116,14 @@ export const accionesLectura = {
     const fecha = _fechaJornada(fechaHoy, hora, turnoOp);
     const row = await env.DB.prepare(
       "SELECT o.nombre_operario AS nombre, o.equipo, o.turno, " +
-        "(SELECT hora_final FROM registros " +
-        "WHERE cedula_operario = ? AND fecha = ? AND anulado = 0 " +
-        "ORDER BY " +
+        "(SELECT hora_final FROM " +
+        _sqlFinesJornada() +
+        " AS f ORDER BY " +
         _sqlClaveHora("hora_final") +
         " DESC LIMIT 1) AS ultimoFin " +
         "FROM operarios o WHERE o.cedula = ? AND o.activo = 1 AND o.es_operario = 1",
     )
-      .bind(cedula, fecha, _pivoteSql(turnoOp), cedula)
+      .bind(..._bindsFinesJornada(cedula, fecha), _pivoteSql(turnoOp), cedula)
       .first();
 
     if (!row) {

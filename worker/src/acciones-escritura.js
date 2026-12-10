@@ -16,6 +16,8 @@ import {
   _claveHora,
   _sqlClaveHora,
   _pivoteSql,
+  _sqlFinesJornada,
+  _bindsFinesJornada,
   _limiteEnvio,
   _turnoComunCruza,
   _calcularMetricasProduccion,
@@ -82,8 +84,10 @@ async function _aplicarCascadaSinFallar(env, cambios) {
 // actualiza por su cuenta van en yaAtendidos. Nunca lanza.
 async function _trasCascada(env, ctx, aplicados, yaAtendidos) {
   if (!aplicados || aplicados.length === 0) return [];
-  aplicados.forEach((c) => ctx.waitUntil(_pushFilaRegistroYMarcar(env, c.id)));
-  const pedidos = [...new Set(aplicados.map((c) => c.pedido))].filter(
+  // Los paros ajustados no van a Sheets ni tocan Seguimiento: solo registros.
+  const registros = aplicados.filter((c) => !c.esParo);
+  registros.forEach((c) => ctx.waitUntil(_pushFilaRegistroYMarcar(env, c.id)));
+  const pedidos = [...new Set(registros.map((c) => c.pedido))].filter(
     (p) => !(yaAtendidos || []).includes(p),
   );
   for (const p of pedidos) {
@@ -100,6 +104,7 @@ async function _trasCascada(env, ctx, aplicados, yaAtendidos) {
   }
   return aplicados.map((c) => ({
     id: c.id,
+    esParo: Boolean(c.esParo),
     pedido: c.pedido,
     horaInicioAnterior: c.inicioAnterior,
     horaInicio: c.horaInicio,
@@ -655,8 +660,9 @@ export const accionesEscritura = {
           "hora_inicio, hora_final, suplemento, observacion, clasificacion_proceso, duracion_bruta_min, tiempo_total, " +
           "unidades_procesadas_operario, codigos_sobrantes, unidades_hora_real, eficiencia, creado_en, hora_inicio_auto) " +
           "SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1 " +
-          "WHERE NOT EXISTS (SELECT 1 FROM registros WHERE cedula_operario = ? AND fecha = ? " +
-          "AND anulado = 0 AND " +
+          "WHERE NOT EXISTS (SELECT 1 FROM " +
+          _sqlFinesJornada() +
+          " AS f WHERE " +
           _sqlClaveHora("hora_final") +
           " > ?)",
       )
@@ -687,8 +693,7 @@ export const accionesEscritura = {
           unidadesHoraReal,
           eficiencia,
           ahora,
-          operarioMatch.cedula,
-          fecha,
+          ..._bindsFinesJornada(operarioMatch.cedula, fecha),
           _pivoteSql(turnoOp),
           claveInicio,
         )

@@ -758,6 +758,21 @@ export function _pivoteSql(turno) {
   return turno && turno.cruza ? turno.pivote : "";
 }
 
+// Pendiente 19: la cadena de horas del operario son DOS tablas, sus registros
+// de trabajo vigentes y sus paros. Toda lectura del "último fin del día" usa
+// esta subconsulta (una columna: hora_final) para que ninguna se quede
+// mirando solo registros. Lleva 4 parámetros: _bindsFinesJornada.
+export function _sqlFinesJornada() {
+  return (
+    "(SELECT hora_final FROM registros WHERE cedula_operario = ? AND fecha = ? AND anulado = 0 " +
+    "UNION ALL SELECT hora_final FROM paros WHERE cedula_operario = ? AND fecha = ?)"
+  );
+}
+
+export function _bindsFinesJornada(cedula, fecha) {
+  return [cedula, fecha, cedula, fecha];
+}
+
 // Fecha de la jornada: la del día, salvo en la madrugada de un turno que
 // cruza, que es la del día anterior (01:00 del 11 → jornada del 10).
 export function _fechaJornada(fechaHoy, hora, turno) {
@@ -914,14 +929,14 @@ export function _ahoraBogota() {
 // Subconsultas escalares en una sola sentencia (D1 ejecuta una por vez).
 export async function _inicioCadena(env, cedula, fecha, turnoInfo) {
   const row = await env.DB.prepare(
-    "SELECT (SELECT hora_final FROM registros " +
-      "WHERE cedula_operario = ? AND fecha = ? AND anulado = 0 " +
-      "ORDER BY " +
+    "SELECT (SELECT hora_final FROM " +
+      _sqlFinesJornada() +
+      " AS f ORDER BY " +
       _sqlClaveHora("hora_final") +
       " DESC LIMIT 1) AS ultimoFin, " +
       "(SELECT turno FROM operarios WHERE cedula = ?) AS turno",
   )
-    .bind(cedula, fecha, _pivoteSql(turnoInfo), cedula)
+    .bind(..._bindsFinesJornada(cedula, fecha), _pivoteSql(turnoInfo), cedula)
     .first();
 
   const ultimoFin = String((row && row.ultimoFin) || "").trim();
@@ -1006,13 +1021,17 @@ export function _planCadenaDia({ antes, despues, turno, x, fecha, info }) {
         conflicto:
           "Este registro terminaría a las " +
           x.despues.hora_final +
-          " y se cruza con un registro posterior de este operario: el del " +
+          " y se cruza con " +
+          (c.esParo ? "un paro" : "un registro") +
+          " posterior de este operario: el del " +
           _fechaCadenaTexto(fecha) +
           ", de " +
           c.hora_inicio +
           " a " +
           c.hora_final +
-          ". Corrige o anula primero ese registro.",
+          (c.esParo
+            ? ". Elimina primero ese paro en Paros y permisos."
+            : ". Corrige o anula primero ese registro."),
         cambios: [],
       };
     }
@@ -1047,7 +1066,9 @@ export function _planCadenaDia({ antes, despues, turno, x, fecha, info }) {
     } catch (err) {
       return {
         conflicto:
-          "El cambio genera conflicto con un registro posterior de este operario: el del " +
+          "El cambio genera conflicto con " +
+          (f.esParo ? "un paro" : "un registro") +
+          " posterior de este operario: el del " +
           _fechaCadenaTexto(fecha) +
           " que termina a las " +
           f.hora_final +
@@ -1055,7 +1076,9 @@ export function _planCadenaDia({ antes, despues, turno, x, fecha, info }) {
           inicioNuevo +
           " y quedaría inválido: " +
           err.message +
-          " Corrige o anula primero ese registro.",
+          (f.esParo
+            ? " Elimina primero ese paro en Paros y permisos."
+            : " Corrige o anula primero ese registro."),
         cambios: [],
       };
     }
@@ -1068,6 +1091,8 @@ export function _planCadenaDia({ antes, despues, turno, x, fecha, info }) {
     );
     cambios.push({
       id: f.id,
+      esParo: Boolean(f.esParo),
+      paroId: f.paroId,
       pedido: f.numero_pedido,
       horaFinal: f.hora_final,
       inicioAnterior: f.hora_inicio,
@@ -1081,19 +1106,42 @@ export function _planCadenaDia({ antes, despues, turno, x, fecha, info }) {
   return { conflicto: null, cambios };
 }
 
+// En la cadena, un paro se identifica como "paro:<id>" para que su id no se
+// confunda con el de un registro (las dos tablas numeran desde 1).
+export function _idParoCadena(id) {
+  return "paro:" + id;
+}
+
+// Filas del día en la cadena del operario: registros vigentes y paros. Los
+// paros llegan con esParo, paroId y sin unidades ni pedido.
 async function _filasActivasDia(env, cedula, fecha) {
-  const { results } = await env.DB.prepare(
-    "SELECT id, hora_inicio, hora_final, hora_inicio_auto, suplemento, " +
-      "unidades_procesadas_operario, unidades_hora_estandar, numero_pedido " +
-      "FROM registros WHERE cedula_operario = ? AND fecha = ? AND anulado = 0",
-  )
-    .bind(cedula, fecha)
-    .all();
-  return results.map((r) => ({
+  const [reg, par] = await env.DB.batch([
+    env.DB.prepare(
+      "SELECT id, hora_inicio, hora_final, hora_inicio_auto, suplemento, " +
+        "unidades_procesadas_operario, unidades_hora_estandar, numero_pedido " +
+        "FROM registros WHERE cedula_operario = ? AND fecha = ? AND anulado = 0",
+    ).bind(cedula, fecha),
+    env.DB.prepare(
+      "SELECT id, hora_inicio, hora_final, hora_inicio_auto " +
+        "FROM paros WHERE cedula_operario = ? AND fecha = ?",
+    ).bind(cedula, fecha),
+  ]);
+  const limpiar = (r) => ({
     ...r,
     hora_inicio: String(r.hora_inicio == null ? "" : r.hora_inicio).trim(),
     hora_final: String(r.hora_final == null ? "" : r.hora_final).trim(),
+  });
+  const paros = par.results.map((r) => ({
+    ...limpiar(r),
+    id: _idParoCadena(r.id),
+    paroId: r.id,
+    esParo: true,
+    suplemento: 0,
+    unidades_procesadas_operario: 0,
+    unidades_hora_estandar: 0,
+    numero_pedido: "",
   }));
+  return reg.results.map(limpiar).concat(paros);
 }
 
 // Calcula, SIN escribir, lo que la cascada cambiaría por tocar el registro
@@ -1148,7 +1196,19 @@ export async function _aplicarCascada(env, cambios) {
   if (!cambios || cambios.length === 0) return [];
   const resultados = await env.DB.batch(
     cambios.map((c) =>
-      env.DB.prepare(
+      c.esParo
+        ? env.DB.prepare(
+            "UPDATE paros SET hora_inicio = ?, duracion_min = ? " +
+              "WHERE id = ? AND hora_inicio_auto = 1 " +
+              "AND TRIM(hora_inicio) = ? AND TRIM(hora_final) = ?",
+          ).bind(
+            c.horaInicio,
+            c.duracionBrutaMin,
+            c.paroId,
+            c.inicioAnterior,
+            c.horaFinal,
+          )
+        : env.DB.prepare(
         "UPDATE registros SET hora_inicio = ?, duracion_bruta_min = ?, tiempo_total = ?, " +
           "unidades_hora_real = ?, eficiencia = ?, anulado_sincronizado_sheets = 0 " +
           "WHERE id = ? AND anulado = 0 AND hora_inicio_auto = 1 " +
