@@ -1178,6 +1178,164 @@
         margin-top: 0;
       }
 
+      /* ===== Paros y permisos (pendiente 19) ===== */
+      .pp-tipos {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+      .pp-tipo {
+        min-height: 64px;
+        border: 2px solid var(--gv-borde);
+        border-radius: 10px;
+        background: var(--gv-white);
+        font-family: inherit;
+        font-size: var(--gv-subtitulo);
+        font-weight: 700;
+        color: var(--gv-jet);
+        cursor: pointer;
+      }
+      .pp-tipo[aria-pressed="true"] {
+        background: var(--gv-celeste);
+        border-color: var(--gv-aquamarine);
+      }
+      .pp-motivos {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 14px;
+      }
+      .pp-motivos .chip-estado {
+        min-height: 44px;
+      }
+      .pp-motivos .pp-ver-todos {
+        border-style: dashed;
+        color: var(--gv-texto-suave);
+      }
+      .pp-item {
+        border: 1px solid var(--gv-borde);
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin-bottom: 8px;
+        background: var(--gv-superficie-alt);
+        font-size: var(--gv-cuerpo);
+      }
+      .pp-item strong {
+        color: var(--gv-jet);
+      }
+      .pp-item .hint {
+        margin: 4px 0 0;
+      }
+      .pp-cabecera {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .pp-cabecera h1 {
+        margin: 0;
+      }
+      .pp-cabecera .btn-submit {
+        width: auto;
+        margin-top: 0;
+      }
+      .pp-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 14px 0;
+      }
+      .pp-filtros {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 0 12px;
+        align-items: end;
+      }
+      .pp-filtros .btn-submit {
+        margin: 0 0 14px;
+        width: 100%;
+        box-sizing: border-box;
+      }
+      .pp-cifras {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+      .pp-cifra {
+        background: var(--gv-superficie-alt);
+        border: 1px solid var(--gv-borde);
+        border-radius: 8px;
+        padding: 10px;
+        text-align: center;
+      }
+      .pp-cifra b {
+        display: block;
+        font-size: var(--gv-subtitulo);
+        color: var(--gv-jet);
+      }
+      .pp-cifra span {
+        font-size: var(--gv-cuerpo-sm);
+        color: var(--gv-texto-suave);
+      }
+      .pp-tabla-wrap {
+        overflow-x: auto;
+      }
+      .pp-tabla-wrap table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: var(--gv-cuerpo-sm);
+      }
+      .pp-tabla-wrap th,
+      .pp-tabla-wrap td {
+        padding: 6px 8px;
+        border-bottom: 1px solid var(--gv-borde);
+        text-align: left;
+        vertical-align: top;
+        white-space: nowrap;
+      }
+      .pp-tabla-wrap td.pp-obs {
+        white-space: normal;
+        min-width: 160px;
+      }
+      .pp-motivo-fila {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 0;
+        border-bottom: 1px solid var(--gv-borde);
+        font-size: var(--gv-cuerpo);
+      }
+      .pp-motivo-fila input {
+        margin: 0;
+        flex: 1;
+        min-width: 0;
+      }
+      .pp-motivo-fila.inactivo input {
+        color: var(--gv-texto-suave);
+        text-decoration: line-through;
+      }
+      .pp-motivo-fila .hint {
+        margin: 0;
+        white-space: nowrap;
+      }
+      .pp-mes {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 0;
+        border-bottom: 1px solid var(--gv-borde);
+      }
+      .pp-mes input {
+        width: auto;
+        margin: 0;
+      }
+      #vistaParosAdmin .row2 > div {
+        flex: 1 1 200px;
+      }
+
       .modal-overlay {
         display: none;
         position: fixed;
@@ -1769,6 +1927,16 @@
         <button
           type="button"
           class="tarjetaApp"
+          id="btnParosDashboard"
+          style="display: none"
+          onclick="abrirParosDesdeDashboard()"
+        >
+          <span class="tarjetaApp-icono">⏸️</span>
+          <span>Paros y permisos</span>
+        </button>
+        <button
+          type="button"
+          class="tarjetaApp"
           onclick="abrirAppExterna('programaciones')"
         >
           <span class="tarjetaApp-icono">📅</span>
@@ -1850,6 +2018,306 @@
       >
         ← Cerrar sesión
       </button>
+    </div>
+
+    <!-- Paros y permisos (pendiente 19): vista del operario -->
+    <div
+      id="vistaParosOperario"
+      class="card"
+      style="display: none; max-width: 560px; margin: 0 auto"
+    >
+      <button
+        type="button"
+        class="btn-submit"
+        style="background: #6b7280; color: var(--gv-white); margin-bottom: 14px"
+        onclick="volverAlDashboard()"
+      >
+        ← Volver al Menú
+      </button>
+      <h1>Paros y permisos</h1>
+      <div id="ppOpIdentidad" class="op-identidad"></div>
+      <div id="ppOpAlerta"></div>
+
+      <div class="pp-tipos">
+        <button
+          type="button"
+          class="pp-tipo"
+          data-tipo="paro"
+          aria-pressed="false"
+          onclick="elegirTipoParoOp('paro')"
+        >
+          Paro
+        </button>
+        <button
+          type="button"
+          class="pp-tipo"
+          data-tipo="permiso"
+          aria-pressed="false"
+          onclick="elegirTipoParoOp('permiso')"
+        >
+          Permiso
+        </button>
+      </div>
+
+      <label>Motivo</label>
+      <div id="ppOpMotivos" class="pp-motivos">
+        <p class="hint" style="margin: 0">Elige primero Paro o Permiso.</p>
+      </div>
+
+      <label for="ppOpObservacion">Observación (opcional)</label>
+      <textarea
+        id="ppOpObservacion"
+        rows="2"
+        maxlength="300"
+        placeholder="Solo si hace falta explicar algo"
+      ></textarea>
+
+      <div class="row2">
+        <div>
+          <label>Hora inicio</label>
+          <div id="ppOpHoraInicio" class="calc-valor-fijo" style="margin-bottom: 14px">
+            —
+          </div>
+        </div>
+        <div>
+          <label>Hora fin</label>
+          <div id="ppOpHoraFin" class="calc-valor-fijo" style="margin-bottom: 14px">
+            —
+          </div>
+        </div>
+      </div>
+      <div class="op-marcar">
+        <button
+          type="button"
+          id="ppOpBtnMarcar"
+          class="btn-submit btn-gv-oscuro"
+          onclick="marcarTiempoParoOp()"
+        >
+          Marcar tiempo
+        </button>
+      </div>
+      <div id="ppOpAlertaEnvio"></div>
+      <button
+        type="button"
+        id="ppOpBtnEnviar"
+        class="btn-submit"
+        onclick="enviarParoOperario()"
+      >
+        Enviar
+      </button>
+
+      <h2 style="font-size: var(--gv-subtitulo); margin: 24px 0 10px">
+        Mis paros de hoy
+      </h2>
+      <div id="ppOpMisParos"></div>
+    </div>
+
+    <!-- Paros y permisos (pendiente 19): vista del administrativo -->
+    <div id="vistaParosAdmin" style="display: none">
+      <button
+        type="button"
+        class="btn-submit btn-gv-contorno"
+        style="background: #6b7280; color: var(--gv-white); margin-bottom: 14px"
+        onclick="volverAlDashboard()"
+      >
+        ← Volver al Menú
+      </button>
+      <div class="card">
+        <div class="pp-cabecera">
+          <h1>Paros y permisos</h1>
+          <button
+            type="button"
+            id="ppBtnExcel"
+            class="btn-submit btn-gv-oscuro"
+            onclick="descargarExcelEnviosParos()"
+          >
+            Descargar Excel
+          </button>
+        </div>
+        <div class="pp-tabs" role="tablist">
+          <button type="button" class="chip-estado" data-pp-tab="envios" aria-pressed="true" onclick="mostrarTabParos('envios')">Envíos</button>
+          <button type="button" class="chip-estado" data-pp-tab="registrar" aria-pressed="false" onclick="mostrarTabParos('registrar')">Registrar por otro</button>
+          <button type="button" class="chip-estado" data-pp-tab="motivos" aria-pressed="false" onclick="mostrarTabParos('motivos')">Motivos</button>
+          <button type="button" class="chip-estado" data-pp-tab="limpieza" aria-pressed="false" onclick="mostrarTabParos('limpieza')">Limpieza</button>
+        </div>
+        <div id="ppAdmAlerta"></div>
+
+        <!-- Envíos -->
+        <div id="ppTabEnvios">
+          <div class="pp-filtros">
+            <div>
+              <label for="ppEnvDesde">Desde</label>
+              <input id="ppEnvDesde" type="date" />
+            </div>
+            <div>
+              <label for="ppEnvHasta">Hasta</label>
+              <input id="ppEnvHasta" type="date" />
+            </div>
+            <div>
+              <label for="ppEnvTipo">Tipo</label>
+              <select id="ppEnvTipo" onchange="_pintarFiltroMotivosParos()">
+                <option value="">Todos</option>
+                <option value="paro">Paro</option>
+                <option value="permiso">Permiso</option>
+              </select>
+            </div>
+            <div>
+              <label for="ppEnvMotivo">Motivo</label>
+              <select id="ppEnvMotivo"><option value="">Todos</option></select>
+            </div>
+            <div>
+              <label for="ppEnvOperario">Operario</label>
+              <div class="campo-sugerencias">
+                <input
+                  id="ppEnvOperario"
+                  type="search"
+                  autocomplete="off"
+                  placeholder="Nombre o cédula"
+                />
+                <div id="sugPpEnvOperario" class="lista-sugerencias" role="listbox"></div>
+              </div>
+            </div>
+            <div>
+              <label for="ppEnvTurno">Turno</label>
+              <select id="ppEnvTurno"><option value="">Todos</option></select>
+            </div>
+            <div>
+              <button type="button" class="btn-submit" onclick="buscarEnviosParos()">
+                Buscar
+              </button>
+            </div>
+          </div>
+          <div class="pp-cifras">
+            <div class="pp-cifra"><b id="ppCifraEnvios">—</b><span>Envíos</span></div>
+            <div class="pp-cifra"><b id="ppCifraHoras">—</b><span>Horas</span></div>
+            <div class="pp-cifra"><b id="ppCifraMotivo">—</b><span>Motivo más usado</span></div>
+          </div>
+          <div id="ppEnviosTabla" class="pp-tabla-wrap"></div>
+        </div>
+
+        <!-- Registrar por otro -->
+        <div id="ppTabRegistrar" style="display: none">
+          <label for="ppRegOperario">Operario</label>
+          <div class="campo-sugerencias">
+            <input
+              id="ppRegOperario"
+              type="search"
+              autocomplete="off"
+              placeholder="Busca por nombre o cédula"
+            />
+            <div id="sugPpRegOperario" class="lista-sugerencias" role="listbox"></div>
+          </div>
+          <div id="ppRegJornada"></div>
+          <div id="ppRegFormulario" style="display: none">
+            <div class="row2">
+              <div>
+                <label for="ppRegFecha">Fecha</label>
+                <input id="ppRegFecha" type="date" onchange="cargarJornadaParos()" />
+              </div>
+              <div>
+                <label for="ppRegTipo">Tipo</label>
+                <select id="ppRegTipo" onchange="_pintarMotivosRegistrarParos()">
+                  <option value="paro">Paro</option>
+                  <option value="permiso">Permiso</option>
+                </select>
+              </div>
+              <div>
+                <label for="ppRegMotivo">Motivo</label>
+                <select id="ppRegMotivo"></select>
+              </div>
+            </div>
+            <label for="ppRegObservacion">Observación (opcional)</label>
+            <textarea id="ppRegObservacion" rows="2" maxlength="300"></textarea>
+            <div class="row2">
+              <div>
+                <label for="ppRegInicio">Hora inicio</label>
+                <input id="ppRegInicio" type="time" oninput="ppReg.inicioEditado = true" />
+              </div>
+              <div>
+                <label for="ppRegFin">Hora fin</label>
+                <input id="ppRegFin" type="time" />
+              </div>
+              <div id="ppRegDiaCompletoWrap">
+                <label>&nbsp;</label>
+                <button
+                  type="button"
+                  class="btn-submit btn-gv-platinum"
+                  style="margin-top: 0"
+                  onclick="diaCompletoParos()"
+                >
+                  Día completo
+                </button>
+              </div>
+            </div>
+            <p class="hint registra-como"></p>
+            <div id="ppRegAlerta"></div>
+            <button
+              type="button"
+              id="ppRegBtn"
+              class="btn-submit"
+              onclick="prepararRegistroParoPorOtro()"
+            >
+              Registrar
+            </button>
+          </div>
+        </div>
+
+        <!-- Motivos -->
+        <div id="ppTabMotivos" style="display: none">
+          <p class="hint">
+            El orden de la lista es el del operario: los 5 primeros salen como
+            botones grandes. Desactivar solo saca el motivo de la lista; los
+            envíos viejos lo siguen mostrando.
+          </p>
+          <div class="row2">
+            <div>
+              <h2 style="font-size: var(--gv-subtitulo)">Paro</h2>
+              <div id="ppMotivosParo"></div>
+              <div class="add-row" style="margin-top: 10px">
+                <input id="ppNuevoMotivoParo" maxlength="60" placeholder="Nuevo motivo de paro" />
+                <button type="button" class="btn-gv-mini" onclick="agregarMotivoParo('paro')">+ Agregar</button>
+              </div>
+            </div>
+            <div>
+              <h2 style="font-size: var(--gv-subtitulo)">Permiso</h2>
+              <div id="ppMotivosPermiso"></div>
+              <div class="add-row" style="margin-top: 10px">
+                <input id="ppNuevoMotivoPermiso" maxlength="60" placeholder="Nuevo motivo de permiso" />
+                <button type="button" class="btn-gv-mini" onclick="agregarMotivoParo('permiso')">+ Agregar</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Limpieza -->
+        <div id="ppTabLimpieza" style="display: none">
+          <p class="hint" id="ppLimpiezaAyuda"></p>
+          <div id="ppLimpiezaMeses"></div>
+          <div class="row2" style="margin-top: 14px">
+            <div>
+              <button
+                type="button"
+                id="ppLimpiezaBtnExcel"
+                class="btn-submit btn-gv-oscuro"
+                onclick="descargarExcelLimpiezaParos()"
+              >
+                1. Descargar Excel del período
+              </button>
+            </div>
+            <div>
+              <button
+                type="button"
+                id="ppLimpiezaBtnBorrar"
+                class="btn-submit btn-gv-peligro"
+                disabled
+                onclick="abrirConfirmacionLimpiezaParos()"
+              >
+                2. Eliminar envíos
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div id="vistaEdicionRegistros" style="display: none">
@@ -3735,6 +4203,21 @@
       </div>
     </div>
 
+    <!-- Paros y permisos: confirmación (registrar por otro, eliminar, limpieza) -->
+    <div id="modalParos" class="modal-overlay">
+      <div class="modal-box">
+        <h3 id="modalParosTitulo"></h3>
+        <div id="modalParosCuerpo"></div>
+        <div id="modalParosAlerta"></div>
+        <div class="row2" style="margin-top: 8px">
+          <button type="button" class="btn-gv-contorno" onclick="cerrarModalParos()">
+            Cancelar
+          </button>
+          <button type="button" id="modalParosBtn" onclick="confirmarModalParos()"></button>
+        </div>
+      </div>
+    </div>
+
     <div id="modalConfirmarEliminar" class="modal-overlay">
       <div class="modal-box">
         <h3 style="color: #991b1b">Eliminar registro</h3>
@@ -4416,6 +4899,9 @@
         ).style.display = rolActual === "supervisor" ? "" : "none";
         document.getElementById("btnAlimentacionDashboard").style.display =
           rolActual === "supervisor" ? "" : "none";
+        // Pendiente 19: operario (sus paros) y Administrativo (el módulo).
+        document.getElementById("btnParosDashboard").style.display =
+          rolActual === "operario" || rolActual === "supervisor" ? "" : "none";
         // Planeación ve solo sus módulos; los demás roles, la grilla de siempre.
         const esPlaneacion = rolActual === "planeacion";
         document.getElementById("gridGeneralDashboard").style.display =
@@ -6666,6 +7152,1002 @@
         () => listaPedidosSeguimiento,
       );
 
+      // ================= PAROS Y PERMISOS (pendiente 19) =================
+      // Módulo propio, fuera de Registro: los paros van a la tabla `paros`
+      // de D1 (acciones-paros.js), no a pedidos falsos. El operario registra
+      // los suyos con horas encadenadas; el administrativo ve los envíos,
+      // registra por otro, administra los motivos y limpia meses viejos.
+
+      const PP_MOTIVOS_VISIBLES = 5;
+      // Misma vigencia de la hora marcada que en Registro (VIGENCIA_CAPTURA_MIN).
+      const PP_VIGENCIA_CAPTURA_MIN = 25;
+      const PP_URL_SHEETJS =
+        "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+
+      const ppOp = {
+        tipo: "",
+        motivoId: null,
+        verTodos: false,
+        datos: null,
+        horaCaptura: "",
+        capturaEn: 0,
+        idEnvio: null,
+        ocupado: false,
+      };
+      const ppReg = { cedula: "", jornada: null, inicioEditado: false, idEnvio: null };
+      let ppOperariosLista = []; // [{ valor, clave, cedula, nombre, turno }]
+      let ppMotivosAdmin = []; // todos, con inactivos
+      let ppEnviosActuales = [];
+      let ppEnviosFiltro = null;
+      let ppLimpiezaMeses = [];
+      let ppLimpiezaDescargada = "";
+      let ppModalAccion = null;
+      let ppAdmOcupado = false;
+
+      function _fechaTextoParos(iso) {
+        const p = String(iso || "").split("-");
+        return p.length === 3 ? p[2] + "/" + p[1] + "/" + p[0] : String(iso || "");
+      }
+
+      function _tipoTextoParos(tipo) {
+        return tipo === "permiso" ? "Permiso" : "Paro";
+      }
+
+      function _minTextoParos(min) {
+        const m = Math.round(Number(min) || 0);
+        if (m < 60) return m + " min";
+        const h = Math.floor(m / 60);
+        return h + " h" + (m % 60 ? " " + (m % 60) + " min" : "");
+      }
+
+      function _msgParos(idDiv, clase, texto) {
+        document.getElementById(idDiv).innerHTML = texto
+          ? `<div class="msg ${clase}">${escapeHtml(texto)}</div>`
+          : "";
+      }
+
+      function abrirParosDesdeDashboard() {
+        document.getElementById("vistaDashboard").style.display = "none";
+        if (rolActual === "supervisor") abrirParosAdmin();
+        else abrirParosOperario();
+      }
+
+      // ------------------------------ operario ------------------------------
+
+      function abrirParosOperario() {
+        document.getElementById("vistaParosOperario").style.display = "block";
+        ppOp.tipo = "";
+        ppOp.motivoId = null;
+        ppOp.verTodos = false;
+        ppOp.horaCaptura = "";
+        ppOp.capturaEn = 0;
+        ppOp.idEnvio = null;
+        document.getElementById("ppOpObservacion").value = "";
+        _msgParos("ppOpAlerta", "", "");
+        _msgParos("ppOpAlertaEnvio", "", "");
+        _pintarTiposParoOp();
+        _pintarMotivosParoOp();
+        _pintarHorasParoOp();
+        cargarParosOperario(false);
+      }
+
+      // marcar = true: además toma la hora fin del servidor (Marcar tiempo).
+      function cargarParosOperario(marcar) {
+        if (ppOp.ocupado) return;
+        ppOp.ocupado = true;
+        const btn = document.getElementById("ppOpBtnMarcar");
+        btn.disabled = true;
+        llamarAPI("obtenerParosOperario", {})
+          .then(function (res) {
+            if (res.sesionVencida) return;
+            if (!res.success) {
+              _msgParos("ppOpAlerta", "err", res.message);
+              return;
+            }
+            ppOp.datos = res;
+            if (marcar) {
+              ppOp.horaCaptura = res.horaCaptura || "";
+              ppOp.capturaEn = Date.now();
+              ppOp.idEnvio = null;
+              _msgParos("ppOpAlertaEnvio", "", "");
+            }
+            document.getElementById("ppOpIdentidad").innerHTML =
+              "CC " +
+              escapeHtml(res.cedula) +
+              " · <strong>" +
+              escapeHtml(res.nombre) +
+              "</strong> · " +
+              escapeHtml(_fechaTextoParos(res.fechaJornada));
+            _msgParos(
+              "ppOpAlerta",
+              "warn",
+              res.turnoConfigurado
+                ? ""
+                : "No tienes turno configurado: tu hora de inicio arranca en 06:00. Avisa a tu supernumerario.",
+            );
+            _pintarMotivosParoOp();
+            _pintarHorasParoOp();
+            _pintarMisParos();
+          })
+          .catch(function (err) {
+            _msgParos("ppOpAlerta", "err", "Error de conexión: " + err.message);
+          })
+          .finally(function () {
+            ppOp.ocupado = false;
+            btn.disabled = false;
+          });
+      }
+
+      function marcarTiempoParoOp() {
+        cargarParosOperario(true);
+      }
+
+      function elegirTipoParoOp(tipo) {
+        if (ppOp.tipo !== tipo) {
+          ppOp.tipo = tipo;
+          ppOp.motivoId = null;
+          ppOp.verTodos = false;
+          ppOp.idEnvio = null;
+        }
+        _pintarTiposParoOp();
+        _pintarMotivosParoOp();
+      }
+
+      function _pintarTiposParoOp() {
+        document
+          .querySelectorAll("#vistaParosOperario .pp-tipo")
+          .forEach(function (b) {
+            b.setAttribute("aria-pressed", String(b.dataset.tipo === ppOp.tipo));
+          });
+      }
+
+      function elegirMotivoParoOp(id) {
+        ppOp.motivoId = id;
+        ppOp.idEnvio = null;
+        _pintarMotivosParoOp();
+      }
+
+      function verTodosMotivosParoOp() {
+        ppOp.verTodos = true;
+        _pintarMotivosParoOp();
+      }
+
+      function _pintarMotivosParoOp() {
+        const cont = document.getElementById("ppOpMotivos");
+        if (!ppOp.tipo) {
+          cont.innerHTML = '<p class="hint" style="margin: 0">Elige primero Paro o Permiso.</p>';
+          return;
+        }
+        const lista =
+          (ppOp.datos && ppOp.datos.motivos && ppOp.datos.motivos[ppOp.tipo]) || [];
+        if (!lista.length) {
+          cont.innerHTML = '<p class="hint" style="margin: 0">Cargando motivos…</p>';
+          return;
+        }
+        let visibles = lista;
+        const recortar = !ppOp.verTodos && lista.length > PP_MOTIVOS_VISIBLES;
+        if (recortar) {
+          visibles = lista.slice(0, PP_MOTIVOS_VISIBLES);
+          const elegido = lista.find((m) => m.id === ppOp.motivoId);
+          if (elegido && !visibles.includes(elegido)) visibles = visibles.concat([elegido]);
+        }
+        cont.innerHTML =
+          visibles
+            .map(
+              (m) =>
+                `<button type="button" class="chip-estado" aria-pressed="${m.id === ppOp.motivoId}" onclick="elegirMotivoParoOp(${Number(m.id)})">${escapeHtml(m.nombre)}</button>`,
+            )
+            .join("") +
+          (recortar
+            ? `<button type="button" class="chip-estado pp-ver-todos" onclick="verTodosMotivosParoOp()">Ver todos (${lista.length})</button>`
+            : "");
+      }
+
+      function _pintarHorasParoOp() {
+        const d = ppOp.datos;
+        document.getElementById("ppOpHoraInicio").textContent =
+          (d && d.horaInicioPrevista) || "—";
+        document.getElementById("ppOpHoraFin").textContent = ppOp.horaCaptura || "—";
+      }
+
+      function _pintarMisParos() {
+        const lista = (ppOp.datos && ppOp.datos.misParos) || [];
+        const cont = document.getElementById("ppOpMisParos");
+        if (!lista.length) {
+          cont.innerHTML = '<p class="hint">Hoy no tienes paros ni permisos registrados.</p>';
+          return;
+        }
+        cont.innerHTML = lista
+          .map(
+            (p) =>
+              `<div class="pp-item"><strong>${escapeHtml(p.horaInicio)}–${escapeHtml(p.horaFinal)}</strong> · ${escapeHtml(_tipoTextoParos(p.tipo))} · ${escapeHtml(p.motivo)} <span class="hint">(${escapeHtml(_minTextoParos(p.duracionMin))})</span>` +
+              (p.observacion ? `<p class="hint">${escapeHtml(p.observacion)}</p>` : "") +
+              (p.registradoPor
+                ? `<p class="hint">Registrado por ${escapeHtml(p.registradoPor)}</p>`
+                : "") +
+              `</div>`,
+          )
+          .join("");
+      }
+
+      function enviarParoOperario() {
+        if (ppOp.ocupado) return;
+        if (!ppOp.tipo) return _msgParos("ppOpAlertaEnvio", "warn", "Elige Paro o Permiso.");
+        if (!ppOp.motivoId) return _msgParos("ppOpAlertaEnvio", "warn", "Elige un motivo.");
+        if (!ppOp.horaCaptura) {
+          return _msgParos(
+            "ppOpAlertaEnvio",
+            "info",
+            "Al terminar el paro, toca Marcar tiempo para tomar la hora fin.",
+          );
+        }
+        if (Date.now() - ppOp.capturaEn > PP_VIGENCIA_CAPTURA_MIN * 60 * 1000) {
+          ppOp.horaCaptura = "";
+          _pintarHorasParoOp();
+          return _msgParos(
+            "ppOpAlertaEnvio",
+            "warn",
+            "Pasaron más de " +
+              PP_VIGENCIA_CAPTURA_MIN +
+              " minutos desde que marcaste el tiempo. Vuelve a tocar Marcar tiempo.",
+          );
+        }
+        // El mismo idEnvio en un reintento tras error de red: el Worker
+        // devuelve la respuesta guardada en vez de crear otro paro.
+        if (!ppOp.idEnvio) ppOp.idEnvio = _nuevoIdEnvio();
+        ppOp.ocupado = true;
+        const btn = document.getElementById("ppOpBtnEnviar");
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span>';
+        llamarAPI("submitParoOperario", {
+          tipo: ppOp.tipo,
+          motivoId: ppOp.motivoId,
+          observacion: document.getElementById("ppOpObservacion").value,
+          horaCaptura: ppOp.horaCaptura,
+          idEnvio: ppOp.idEnvio,
+        })
+          .then(function (res) {
+            if (res.sesionVencida) return;
+            if (!res.success) {
+              _msgParos("ppOpAlertaEnvio", "err", res.message);
+              return;
+            }
+            ppOp.tipo = "";
+            ppOp.motivoId = null;
+            ppOp.verTodos = false;
+            ppOp.horaCaptura = "";
+            ppOp.capturaEn = 0;
+            ppOp.idEnvio = null;
+            document.getElementById("ppOpObservacion").value = "";
+            _pintarTiposParoOp();
+            _pintarMotivosParoOp();
+            _msgParos(
+              "ppOpAlertaEnvio",
+              "ok",
+              "Enviado: " +
+                _tipoTextoParos(res.tipo) +
+                " · " +
+                res.motivo +
+                ", de " +
+                res.horaInicio +
+                " a " +
+                res.horaFin +
+                ".",
+            );
+            ppOp.ocupado = false;
+            cargarParosOperario(false);
+          })
+          .catch(function (err) {
+            _msgParos(
+              "ppOpAlertaEnvio",
+              "err",
+              "Error de conexión: " + err.message + ". Vuelve a tocar Enviar.",
+            );
+          })
+          .finally(function () {
+            ppOp.ocupado = false;
+            btn.disabled = false;
+            btn.textContent = "Enviar";
+          });
+      }
+
+      // --------------------------- administrativo ---------------------------
+
+      function abrirParosAdmin() {
+        document.getElementById("vistaParosAdmin").style.display = "block";
+        document.body.classList.add("pl-escritorio");
+        _msgParos("ppAdmAlerta", "", "");
+        const hoy = _hoyBogotaCT();
+        const desde = new Date(hoy + "T12:00:00Z");
+        desde.setUTCDate(desde.getUTCDate() - 6);
+        document.getElementById("ppEnvDesde").value = desde.toISOString().slice(0, 10);
+        document.getElementById("ppEnvHasta").value = hoy;
+        _pintarNombreSesion();
+        mostrarTabParos("envios");
+        Promise.all([_cargarOperariosParos(), _cargarMotivosParosAdmin()]).then(
+          buscarEnviosParos,
+        );
+      }
+
+      function mostrarTabParos(tab) {
+        document.querySelectorAll("#vistaParosAdmin [data-pp-tab]").forEach(function (b) {
+          b.setAttribute("aria-pressed", String(b.dataset.ppTab === tab));
+        });
+        ["envios", "registrar", "motivos", "limpieza"].forEach(function (t) {
+          const id = "ppTab" + t.charAt(0).toUpperCase() + t.slice(1);
+          document.getElementById(id).style.display = t === tab ? "" : "none";
+        });
+        document.getElementById("ppBtnExcel").style.display = tab === "envios" ? "" : "none";
+        _msgParos("ppAdmAlerta", "", "");
+        if (tab === "registrar") _prepararTabRegistrarParos();
+        if (tab === "motivos") _cargarMotivosParosAdmin();
+        if (tab === "limpieza") cargarLimpiezaParos();
+      }
+
+      function _cargarOperariosParos() {
+        if (ppOperariosLista.length) return Promise.resolve();
+        return llamarAPI("listarOperariosParos", {})
+          .then(function (res) {
+            if (res.sesionVencida || !res.success) return;
+            ppOperariosLista = (res.data || []).map(function (o) {
+              return {
+                valor: o.nombre + " · CC " + o.cedula,
+                clave: normalizarPedido(o.nombre + " " + o.cedula),
+                cedula: o.cedula,
+                nombre: o.nombre,
+                turno: o.turno,
+              };
+            });
+            const turnos = [...new Set(ppOperariosLista.map((o) => o.turno).filter(Boolean))].sort();
+            document.getElementById("ppEnvTurno").innerHTML =
+              '<option value="">Todos</option>' +
+              turnos.map((t) => `<option>${escapeHtml(t)}</option>`).join("");
+          })
+          .catch(function (err) {
+            console.error("Paros: operarios —", err.message);
+          });
+      }
+
+      function _cedulaOperarioParos(texto) {
+        const v = String(texto || "").trim();
+        if (!v) return "";
+        const exacto = ppOperariosLista.find((o) => o.valor === v);
+        if (exacto) return exacto.cedula;
+        const soloDigitos = v.replace(/\D/g, "");
+        const porCedula = ppOperariosLista.find((o) => o.cedula === soloDigitos);
+        return porCedula ? porCedula.cedula : null;
+      }
+
+      function _cargarMotivosParosAdmin() {
+        return llamarAPI("obtenerMotivosParoAdmin", {})
+          .then(function (res) {
+            if (res.sesionVencida) return;
+            if (!res.success) return _msgParos("ppAdmAlerta", "err", res.message);
+            ppMotivosAdmin = res.data || [];
+            _pintarFiltroMotivosParos();
+            _pintarMotivosRegistrarParos();
+            _pintarListasMotivosParos();
+          })
+          .catch(function (err) {
+            _msgParos("ppAdmAlerta", "err", "Error de conexión: " + err.message);
+          });
+      }
+
+      function _pintarFiltroMotivosParos() {
+        const sel = document.getElementById("ppEnvMotivo");
+        const tipo = document.getElementById("ppEnvTipo").value;
+        const actual = sel.value;
+        sel.innerHTML =
+          '<option value="">Todos</option>' +
+          ppMotivosAdmin
+            .filter((m) => !tipo || m.tipo === tipo)
+            .map(
+              (m) =>
+                `<option value="${Number(m.id)}">${escapeHtml(m.nombre)}${tipo ? "" : " (" + _tipoTextoParos(m.tipo) + ")"}${m.activo ? "" : " · inactivo"}</option>`,
+            )
+            .join("");
+        if ([...sel.options].some((o) => o.value === actual)) sel.value = actual;
+      }
+
+      // ------------------------------- envíos -------------------------------
+
+      function _filtroEnviosParos() {
+        const cedulaTexto = document.getElementById("ppEnvOperario").value;
+        const cedula = _cedulaOperarioParos(cedulaTexto);
+        if (cedula === null) {
+          _msgParos("ppAdmAlerta", "warn", "Elige el operario de la lista (por nombre o cédula).");
+          return null;
+        }
+        return {
+          desde: document.getElementById("ppEnvDesde").value,
+          hasta: document.getElementById("ppEnvHasta").value,
+          tipo: document.getElementById("ppEnvTipo").value,
+          motivoId: document.getElementById("ppEnvMotivo").value,
+          cedula,
+          turno: document.getElementById("ppEnvTurno").value,
+        };
+      }
+
+      function buscarEnviosParos() {
+        const filtro = _filtroEnviosParos();
+        if (!filtro) return Promise.resolve(false);
+        _msgParos("ppAdmAlerta", "", "");
+        document.getElementById("ppEnviosTabla").innerHTML =
+          '<p class="hint"><span class="spinner"></span> Buscando…</p>';
+        return llamarAPI("obtenerEnviosParos", filtro)
+          .then(function (res) {
+            if (res.sesionVencida) return false;
+            if (!res.success) {
+              document.getElementById("ppEnviosTabla").innerHTML = "";
+              _msgParos("ppAdmAlerta", "err", res.message);
+              return false;
+            }
+            ppEnviosActuales = res.data || [];
+            ppEnviosFiltro = filtro;
+            const c = res.cifras || {};
+            document.getElementById("ppCifraEnvios").textContent = c.envios || 0;
+            document.getElementById("ppCifraHoras").textContent = (c.horas || 0).toLocaleString("es-CO");
+            document.getElementById("ppCifraMotivo").textContent = c.motivoTop
+              ? c.motivoTop.nombre + " (" + c.motivoTop.cantidad + ")"
+              : "—";
+            if (res.truncado) {
+              _msgParos("ppAdmAlerta", "warn", "Hay más envíos de los que se muestran: acorta el rango de fechas.");
+            }
+            _pintarTablaEnviosParos();
+            return true;
+          })
+          .catch(function (err) {
+            document.getElementById("ppEnviosTabla").innerHTML = "";
+            _msgParos("ppAdmAlerta", "err", "Error de conexión: " + err.message);
+            return false;
+          });
+      }
+
+      function _pintarTablaEnviosParos() {
+        const cont = document.getElementById("ppEnviosTabla");
+        if (!ppEnviosActuales.length) {
+          cont.innerHTML = '<p class="hint">No hay envíos con estos filtros.</p>';
+          return;
+        }
+        cont.innerHTML =
+          "<table><thead><tr><th>Fecha</th><th>Operario</th><th>Tipo</th><th>Motivo</th><th>Inicio–fin</th><th>Duración</th><th>Observación</th><th>Registrado por</th><th></th></tr></thead><tbody>" +
+          ppEnviosActuales
+            .map(
+              (p) =>
+                `<tr><td>${escapeHtml(_fechaTextoParos(p.fecha))}</td><td>${escapeHtml(p.operario)}<br><span class="hint">CC ${escapeHtml(p.cedula)}</span></td><td>${escapeHtml(_tipoTextoParos(p.tipo))}</td><td>${escapeHtml(p.motivo)}</td><td>${escapeHtml(p.horaInicio)}–${escapeHtml(p.horaFinal)}</td><td>${escapeHtml(_minTextoParos(p.duracionMin))}</td><td class="pp-obs">${escapeHtml(p.observacion || "")}</td><td>${p.origen === "administrativo" ? escapeHtml(p.registradoPor) : "El operario"}</td><td><button type="button" class="btn-gv-mini btn-gv-contorno" onclick="prepararEliminarParo(${Number(p.id)})">Eliminar</button></td></tr>`,
+            )
+            .join("") +
+          "</tbody></table>";
+      }
+
+      // --------------------------- Excel (SheetJS) ---------------------------
+
+      let ppSheetJsPromesa = null;
+      function _cargarSheetJs() {
+        if (window.XLSX) return Promise.resolve(window.XLSX);
+        if (ppSheetJsPromesa) return ppSheetJsPromesa;
+        ppSheetJsPromesa = new Promise(function (resolve, reject) {
+          const s = document.createElement("script");
+          s.src = PP_URL_SHEETJS;
+          s.onload = function () {
+            resolve(window.XLSX);
+          };
+          s.onerror = function () {
+            ppSheetJsPromesa = null;
+            reject(new Error("No se pudo cargar el generador de Excel. Revisa la conexión e intenta de nuevo."));
+          };
+          document.head.appendChild(s);
+        });
+        return ppSheetJsPromesa;
+      }
+
+      function _descargarExcelParos(filas, nombreArchivo) {
+        return _cargarSheetJs().then(function (XLSX) {
+          const datos = filas.map(function (p) {
+            return {
+              Fecha: p.fecha,
+              "Cédula": p.cedula,
+              Operario: p.operario,
+              Turno: p.turno,
+              Tipo: _tipoTextoParos(p.tipo),
+              Motivo: p.motivo,
+              "Hora inicio": p.horaInicio,
+              "Hora fin": p.horaFinal,
+              Minutos: Number(p.duracionMin) || 0,
+              "Observación": p.observacion || "",
+              "Registrado por": p.origen === "administrativo" ? p.registradoPor : "El operario",
+              "Creado en": p.creadoEn,
+            };
+          });
+          const hoja = XLSX.utils.json_to_sheet(datos);
+          hoja["!cols"] = [11, 12, 28, 12, 9, 26, 10, 10, 9, 40, 24, 24].map((w) => ({ wch: w }));
+          const libro = XLSX.utils.book_new();
+          XLSX.utils.book_append_sheet(libro, hoja, "Paros y permisos");
+          XLSX.writeFile(libro, nombreArchivo);
+        });
+      }
+
+      function descargarExcelEnviosParos() {
+        const btn = document.getElementById("ppBtnExcel");
+        if (btn.disabled) return;
+        btn.disabled = true;
+        // Baja lo que se ve: si los filtros cambiaron desde la última
+        // búsqueda, primero se busca otra vez.
+        const filtro = _filtroEnviosParos();
+        const igual = filtro && JSON.stringify(filtro) === JSON.stringify(ppEnviosFiltro);
+        (igual ? Promise.resolve(true) : buscarEnviosParos())
+          .then(function (ok) {
+            if (!ok) return;
+            if (!ppEnviosActuales.length) {
+              _msgParos("ppAdmAlerta", "warn", "No hay envíos para descargar con estos filtros.");
+              return;
+            }
+            return _descargarExcelParos(
+              ppEnviosActuales,
+              "Paros_" + ppEnviosFiltro.desde + "_a_" + ppEnviosFiltro.hasta + ".xlsx",
+            );
+          })
+          .catch(function (err) {
+            _msgParos("ppAdmAlerta", "err", err.message);
+          })
+          .finally(function () {
+            btn.disabled = false;
+          });
+      }
+
+      // ---------------------------- eliminar paro ----------------------------
+
+      function prepararEliminarParo(id) {
+        if (ppAdmOcupado) return;
+        ppAdmOcupado = true;
+        llamarAPI("eliminarParo", { id })
+          .then(function (res) {
+            if (res.sesionVencida) return;
+            if (!res.success) return _msgParos("ppAdmAlerta", "err", res.message);
+            const p = res.paro;
+            let cuerpo =
+              `<p>Se eliminará el ${escapeHtml(_tipoTextoParos(p.tipo).toLowerCase())} de <strong>${escapeHtml(p.operario)}</strong> del ${escapeHtml(_fechaTextoParos(p.fecha))}: ${escapeHtml(p.motivo)}, de ${escapeHtml(p.horaInicio)} a ${escapeHtml(p.horaFinal)}.</p>` +
+              "<p>Esta acción no se puede deshacer.</p>";
+            if (res.ajustes && res.ajustes.length) {
+              cuerpo +=
+                '<div class="msg warn">Para no dejar el tiempo sin registrar, también cambia:<br>' +
+                res.ajustes
+                  .map(
+                    (a) =>
+                      `${escapeHtml(a.descripcion)} (${escapeHtml(a.horaInicioAnterior)}–${escapeHtml(a.horaFinal)}) pasará a empezar a las ${escapeHtml(a.horaInicio)}.`,
+                  )
+                  .join("<br>") +
+                "</div>";
+            }
+            _abrirModalParos("Eliminar " + _tipoTextoParos(p.tipo).toLowerCase(), cuerpo, "Eliminar", true, function () {
+              return llamarAPI("eliminarParo", { id, confirmar: true }).then(function (r) {
+                if (r.success) {
+                  buscarEnviosParos().then(function () {
+                    _msgParos("ppAdmAlerta", "ok", "Eliminado.");
+                  });
+                }
+                return r;
+              });
+            });
+          })
+          .catch(function (err) {
+            _msgParos("ppAdmAlerta", "err", "Error de conexión: " + err.message);
+          })
+          .finally(function () {
+            ppAdmOcupado = false;
+          });
+      }
+
+      // ------------------------- registrar por otro -------------------------
+
+      function _prepararTabRegistrarParos() {
+        if (!document.getElementById("ppRegFecha").value) {
+          document.getElementById("ppRegFecha").value = _hoyBogotaCT();
+        }
+        _pintarMotivosRegistrarParos();
+      }
+
+      function _pintarMotivosRegistrarParos() {
+        const tipo = document.getElementById("ppRegTipo").value;
+        const sel = document.getElementById("ppRegMotivo");
+        const actual = sel.value;
+        sel.innerHTML =
+          '<option value="">Elige un motivo</option>' +
+          ppMotivosAdmin
+            .filter((m) => m.tipo === tipo && m.activo)
+            .map((m) => `<option value="${Number(m.id)}">${escapeHtml(m.nombre)}</option>`)
+            .join("");
+        if ([...sel.options].some((o) => o.value === actual)) sel.value = actual;
+        // "Día completo" es para permisos (Permiso, Incapacidad…).
+        document.getElementById("ppRegDiaCompletoWrap").style.display =
+          tipo === "permiso" ? "" : "none";
+      }
+
+      function alElegirOperarioParos() {
+        const cedula = _cedulaOperarioParos(document.getElementById("ppRegOperario").value);
+        if (!cedula) return;
+        ppReg.cedula = cedula;
+        ppReg.inicioEditado = false;
+        ppReg.idEnvio = null;
+        document.getElementById("ppRegInicio").value = "";
+        document.getElementById("ppRegFin").value = "";
+        _msgParos("ppRegAlerta", "", "");
+        cargarJornadaParos();
+      }
+
+      function cargarJornadaParos() {
+        if (!ppReg.cedula) return;
+        const cont = document.getElementById("ppRegJornada");
+        cont.innerHTML = '<p class="hint"><span class="spinner"></span> Cargando jornada…</p>';
+        llamarAPI("obtenerJornadaParos", {
+          cedula: ppReg.cedula,
+          fecha: document.getElementById("ppRegFecha").value,
+        })
+          .then(function (res) {
+            if (res.sesionVencida) return;
+            if (!res.success) {
+              cont.innerHTML = "";
+              document.getElementById("ppRegFormulario").style.display = "none";
+              return _msgParos("ppAdmAlerta", "err", res.message);
+            }
+            ppReg.jornada = res;
+            document.getElementById("ppRegFormulario").style.display = "";
+            const turno =
+              res.turno +
+              (res.turnoInicio ? " (" + res.turnoInicio + (res.turnoFin ? "–" + res.turnoFin : "") + ")" : "");
+            cont.innerHTML =
+              `<div class="pp-item"><strong>Jornada del ${escapeHtml(_fechaTextoParos(res.fecha))}</strong> · ${escapeHtml(res.nombre)}` +
+              (turno.trim() ? ` · Turno ${escapeHtml(turno)}` : "") +
+              (res.items.length
+                ? res.items
+                    .map(
+                      (it) =>
+                        `<p class="hint">${escapeHtml(it.horaInicio)}–${escapeHtml(it.horaFinal)} · ${escapeHtml(it.descripcion)}${it.registradoPor ? " · registrado por " + escapeHtml(it.registradoPor) : ""}</p>`,
+                    )
+                    .join("")
+                : '<p class="hint">Sin nada registrado ese día.</p>') +
+              `<p style="margin: 8px 0 0"><strong>Última hora registrada: ${escapeHtml(res.ultimaHora || "—")}</strong> (${escapeHtml(res.ultimaDescripcion)})</p></div>`;
+            if (!ppReg.inicioEditado && res.ultimaHora) {
+              document.getElementById("ppRegInicio").value = res.ultimaHora;
+            }
+          })
+          .catch(function (err) {
+            cont.innerHTML = "";
+            _msgParos("ppAdmAlerta", "err", "Error de conexión: " + err.message);
+          });
+      }
+
+      function diaCompletoParos() {
+        const j = ppReg.jornada;
+        if (!j || !j.turnoInicio || !j.turnoFin) {
+          return _msgParos(
+            "ppRegAlerta",
+            "warn",
+            "Este operario no tiene un turno con hora de inicio y fin en el catálogo: escribe las horas a mano.",
+          );
+        }
+        document.getElementById("ppRegInicio").value = j.turnoInicio;
+        document.getElementById("ppRegFin").value = j.turnoFin;
+        ppReg.inicioEditado = true;
+        _msgParos("ppRegAlerta", "", "");
+      }
+
+      function _datosRegistroParos() {
+        return {
+          cedula: ppReg.cedula,
+          fecha: document.getElementById("ppRegFecha").value,
+          tipo: document.getElementById("ppRegTipo").value,
+          motivoId: document.getElementById("ppRegMotivo").value,
+          observacion: document.getElementById("ppRegObservacion").value,
+          horaInicio: document.getElementById("ppRegInicio").value,
+          horaFin: document.getElementById("ppRegFin").value,
+        };
+      }
+
+      function prepararRegistroParoPorOtro() {
+        if (ppAdmOcupado) return;
+        const datos = _datosRegistroParos();
+        if (!datos.cedula) return _msgParos("ppRegAlerta", "warn", "Elige el operario.");
+        if (!datos.motivoId) return _msgParos("ppRegAlerta", "warn", "Elige un motivo.");
+        if (!datos.horaInicio || !datos.horaFin) {
+          return _msgParos("ppRegAlerta", "warn", "Escribe la hora de inicio y la de fin.");
+        }
+        ppAdmOcupado = true;
+        const btn = document.getElementById("ppRegBtn");
+        btn.disabled = true;
+        _msgParos("ppRegAlerta", "", "");
+        llamarAPI("registrarParoPorOtro", datos)
+          .then(function (res) {
+            if (res.sesionVencida) return;
+            if (!res.success) return _msgParos("ppRegAlerta", "err", res.message);
+            const r = res.resumen;
+            let cuerpo = `<p>Se creará un <strong>${escapeHtml(_tipoTextoParos(r.tipo).toLowerCase())}</strong> para <strong>${escapeHtml(r.operario)}</strong> el ${escapeHtml(_fechaTextoParos(r.fecha))}, de <strong>${escapeHtml(r.horaInicio)} a ${escapeHtml(r.horaFin)}</strong> (${escapeHtml(_minTextoParos(r.duracionMin))}): ${escapeHtml(r.motivo)}.</p>`;
+            if (res.cruces && res.cruces.length) {
+              cuerpo +=
+                '<div class="msg warn">Estas horas se cruzan con lo que ya tiene registrado:<br>' +
+                res.cruces
+                  .map((c) => `${escapeHtml(c.horaInicio)}–${escapeHtml(c.horaFinal)} · ${escapeHtml(c.descripcion)}`)
+                  .join("<br>") +
+                "</div>";
+            }
+            if (!ppReg.idEnvio) ppReg.idEnvio = _nuevoIdEnvio();
+            const conConfirmar = { ...datos, confirmar: true, idEnvio: ppReg.idEnvio };
+            _abrirModalParos("Confirmar registro", cuerpo, "Registrar", false, function () {
+              return llamarAPI("registrarParoPorOtro", conConfirmar).then(function (r2) {
+                if (r2.success) {
+                  ppReg.idEnvio = null;
+                  ppReg.inicioEditado = false;
+                  document.getElementById("ppRegMotivo").value = "";
+                  document.getElementById("ppRegObservacion").value = "";
+                  document.getElementById("ppRegInicio").value = "";
+                  document.getElementById("ppRegFin").value = "";
+                  _msgParos("ppRegAlerta", "ok", "Registrado para " + r.operario + ".");
+                  cargarJornadaParos();
+                }
+                return r2;
+              });
+            });
+          })
+          .catch(function (err) {
+            _msgParos("ppRegAlerta", "err", "Error de conexión: " + err.message);
+          })
+          .finally(function () {
+            ppAdmOcupado = false;
+            btn.disabled = false;
+          });
+      }
+
+      // ------------------------------- motivos -------------------------------
+
+      function _pintarListasMotivosParos() {
+        ["paro", "permiso"].forEach(function (tipo) {
+          const lista = ppMotivosAdmin.filter((m) => m.tipo === tipo);
+          const cont = document.getElementById(tipo === "paro" ? "ppMotivosParo" : "ppMotivosPermiso");
+          cont.innerHTML = lista
+            .map(
+              (m, i) =>
+                `<div class="pp-motivo-fila${m.activo ? "" : " inactivo"}">` +
+                `<button type="button" class="btn-gv-mini btn-gv-platinum" title="Subir" ${i === 0 ? "disabled" : ""} onclick="moverMotivoParo('${tipo}', ${i}, -1)">↑</button>` +
+                `<button type="button" class="btn-gv-mini btn-gv-platinum" title="Bajar" ${i === lista.length - 1 ? "disabled" : ""} onclick="moverMotivoParo('${tipo}', ${i}, 1)">↓</button>` +
+                `<input id="ppMotivoNombre${Number(m.id)}" maxlength="60" value="${escapeHtml(m.nombre)}" />` +
+                `<span class="hint">${Number(m.usos) || 0} usos</span>` +
+                `<button type="button" class="btn-gv-mini" onclick="guardarMotivoParoAdmin(${Number(m.id)}, ${m.activo ? 1 : 0})">Guardar</button>` +
+                `<button type="button" class="btn-gv-mini btn-gv-contorno" onclick="guardarMotivoParoAdmin(${Number(m.id)}, ${m.activo ? 0 : 1}, true)">${m.activo ? "Desactivar" : "Activar"}</button>` +
+                `</div>`,
+            )
+            .join("");
+        });
+      }
+
+      function _guardarMotivoParos(datos, textoOk) {
+        if (ppAdmOcupado) return Promise.resolve();
+        ppAdmOcupado = true;
+        return llamarAPI("guardarMotivoParo", datos)
+          .then(function (res) {
+            if (res.sesionVencida) return;
+            if (!res.success) return _msgParos("ppAdmAlerta", "err", res.message);
+            _msgParos("ppAdmAlerta", "ok", textoOk);
+            return _cargarMotivosParosAdmin();
+          })
+          .catch(function (err) {
+            _msgParos("ppAdmAlerta", "err", "Error de conexión: " + err.message);
+          })
+          .finally(function () {
+            ppAdmOcupado = false;
+          });
+      }
+
+      function guardarMotivoParoAdmin(id, activo, cambiaEstado) {
+        const m = ppMotivosAdmin.find((x) => x.id === id);
+        if (!m) return;
+        // Al activar o desactivar se conserva el nombre guardado.
+        const nombre = cambiaEstado
+          ? m.nombre
+          : document.getElementById("ppMotivoNombre" + id).value;
+        _guardarMotivoParos(
+          { id, nombre, activo: activo === 1 },
+          cambiaEstado ? (activo ? "Motivo activado." : "Motivo desactivado.") : "Motivo guardado.",
+        );
+      }
+
+      function agregarMotivoParo(tipo) {
+        const input = document.getElementById(tipo === "paro" ? "ppNuevoMotivoParo" : "ppNuevoMotivoPermiso");
+        const nombre = input.value.trim();
+        if (!nombre) return;
+        _guardarMotivoParos({ tipo, nombre, activo: true }, "Motivo agregado.").then(function () {
+          input.value = "";
+        });
+      }
+
+      function moverMotivoParo(tipo, i, paso) {
+        if (ppAdmOcupado) return;
+        const ids = ppMotivosAdmin.filter((m) => m.tipo === tipo).map((m) => m.id);
+        const j = i + paso;
+        if (j < 0 || j >= ids.length) return;
+        [ids[i], ids[j]] = [ids[j], ids[i]];
+        ppAdmOcupado = true;
+        llamarAPI("ordenarMotivosParo", { tipo, ids })
+          .then(function (res) {
+            if (res.sesionVencida) return;
+            if (!res.success) return _msgParos("ppAdmAlerta", "err", res.message);
+            return _cargarMotivosParosAdmin();
+          })
+          .catch(function (err) {
+            _msgParos("ppAdmAlerta", "err", "Error de conexión: " + err.message);
+          })
+          .finally(function () {
+            ppAdmOcupado = false;
+          });
+      }
+
+      // ------------------------------- limpieza -------------------------------
+
+      function cargarLimpiezaParos() {
+        ppLimpiezaDescargada = "";
+        document.getElementById("ppLimpiezaBtnBorrar").disabled = true;
+        const cont = document.getElementById("ppLimpiezaMeses");
+        cont.innerHTML = '<p class="hint"><span class="spinner"></span> Cargando…</p>';
+        llamarAPI("obtenerLimpiezaParos", {})
+          .then(function (res) {
+            if (res.sesionVencida) return;
+            if (!res.success) {
+              cont.innerHTML = "";
+              return _msgParos("ppAdmAlerta", "err", res.message);
+            }
+            ppLimpiezaMeses = res.meses || [];
+            document.getElementById("ppLimpiezaAyuda").textContent =
+              "Solo se pueden limpiar meses que terminaron hace más de " +
+              res.diasMinimos +
+              " días. Primero descarga el Excel del período; el botón de eliminar se habilita después.";
+            cont.innerHTML = ppLimpiezaMeses.length
+              ? ppLimpiezaMeses
+                  .map(
+                    (m) =>
+                      `<label class="pp-mes"><input type="checkbox" value="${escapeHtml(m.mes)}" ${m.elegible ? "" : "disabled"} onchange="_alCambiarSeleccionLimpiezaParos()" /> <span><strong>${escapeHtml(_mesTextoParos(m.mes))}</strong> · ${Number(m.cantidad)} ${Number(m.cantidad) === 1 ? "envío" : "envíos"}${m.elegible ? "" : ' <span class="hint">(todavía no)</span>'}</span></label>`,
+                  )
+                  .join("")
+              : '<p class="hint">No hay envíos guardados.</p>';
+          })
+          .catch(function (err) {
+            cont.innerHTML = "";
+            _msgParos("ppAdmAlerta", "err", "Error de conexión: " + err.message);
+          });
+      }
+
+      function _mesTextoParos(mes) {
+        const nombres = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+        const [a, m] = String(mes).split("-");
+        return (nombres[Number(m) - 1] || mes) + " " + a;
+      }
+
+      function _seleccionLimpiezaParos() {
+        const elegidos = [...document.querySelectorAll("#ppLimpiezaMeses input:checked")].map((i) => i.value);
+        return ppLimpiezaMeses.filter((m) => elegidos.includes(m.mes));
+      }
+
+      function _alCambiarSeleccionLimpiezaParos() {
+        // Cambiar la selección obliga a descargar otra vez.
+        ppLimpiezaDescargada = "";
+        document.getElementById("ppLimpiezaBtnBorrar").disabled = true;
+      }
+
+      function descargarExcelLimpiezaParos() {
+        const sel = _seleccionLimpiezaParos();
+        if (!sel.length) return _msgParos("ppAdmAlerta", "warn", "Elige al menos un mes.");
+        const btn = document.getElementById("ppLimpiezaBtnExcel");
+        btn.disabled = true;
+        const pedidos = sel.map(function (m) {
+          const [a, mm] = m.mes.split("-").map(Number);
+          const fin = new Date(Date.UTC(a, mm, 0)).toISOString().slice(0, 10);
+          return llamarAPI("obtenerEnviosParos", { desde: m.mes + "-01", hasta: fin });
+        });
+        Promise.all(pedidos)
+          .then(function (resps) {
+            const fallo = resps.find((r) => !r.success);
+            if (fallo) throw new Error(fallo.message || "No se pudieron leer los envíos.");
+            if (resps.some((r) => r.truncado)) {
+              throw new Error("El período tiene demasiados envíos para un solo Excel: elige menos meses.");
+            }
+            const filas = [].concat(...resps.map((r) => r.data || []));
+            const nombre =
+              "Paros_limpieza_" + sel.map((m) => m.mes).join("_") + ".xlsx";
+            return _descargarExcelParos(filas, nombre).then(function () {
+              ppLimpiezaDescargada = JSON.stringify(sel);
+              document.getElementById("ppLimpiezaBtnBorrar").disabled = false;
+              _msgParos("ppAdmAlerta", "ok", "Excel descargado (" + filas.length + " envíos). Ya puedes eliminar el período.");
+            });
+          })
+          .catch(function (err) {
+            _msgParos("ppAdmAlerta", "err", err.message);
+          })
+          .finally(function () {
+            btn.disabled = false;
+          });
+      }
+
+      function abrirConfirmacionLimpiezaParos() {
+        const sel = _seleccionLimpiezaParos();
+        if (!sel.length || JSON.stringify(sel) !== ppLimpiezaDescargada) {
+          document.getElementById("ppLimpiezaBtnBorrar").disabled = true;
+          return _msgParos("ppAdmAlerta", "warn", "Primero descarga el Excel de los meses elegidos.");
+        }
+        const total = sel.reduce((s, m) => s + Number(m.cantidad), 0);
+        const cuerpo =
+          `<p>Se eliminarán <strong>${total} envíos</strong> de ${escapeHtml(sel.map((m) => _mesTextoParos(m.mes)).join(", "))}.</p>` +
+          "<p>Esta acción no se puede deshacer. Guarda el Excel que descargaste.</p>";
+        _abrirModalParos("Limpiar envíos", cuerpo, "Eliminar", true, function () {
+          return llamarAPI("limpiarParos", {
+            meses: sel.map((m) => ({ mes: m.mes, maxId: m.maxId, cantidad: m.cantidad })),
+          }).then(function (r) {
+            if (r.success) {
+              cargarLimpiezaParos();
+              _msgParos(
+                "ppAdmAlerta",
+                "ok",
+                r.borrados === 1 ? "Se eliminó 1 envío." : "Se eliminaron " + r.borrados + " envíos.",
+              );
+            }
+            return r;
+          });
+        });
+      }
+
+      // -------------------------- modal de confirmación --------------------------
+
+      function _abrirModalParos(titulo, cuerpoHtml, textoBoton, peligro, accion) {
+        ppModalAccion = accion;
+        document.getElementById("modalParosTitulo").textContent = titulo;
+        document.getElementById("modalParosCuerpo").innerHTML = cuerpoHtml;
+        document.getElementById("modalParosAlerta").innerHTML = "";
+        const btn = document.getElementById("modalParosBtn");
+        btn.textContent = textoBoton;
+        btn.className = peligro ? "btn-gv-peligro" : "";
+        btn.disabled = false;
+        document.getElementById("modalParos").classList.add("visible");
+      }
+
+      function cerrarModalParos() {
+        document.getElementById("modalParos").classList.remove("visible");
+        ppModalAccion = null;
+      }
+
+      function confirmarModalParos() {
+        if (!ppModalAccion) return;
+        const btn = document.getElementById("modalParosBtn");
+        if (btn.disabled) return;
+        const texto = btn.textContent;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span>';
+        ppModalAccion()
+          .then(function (res) {
+            if (!res || res.sesionVencida) return;
+            if (!res.success) {
+              _msgParos("modalParosAlerta", "err", res.message);
+              return;
+            }
+            cerrarModalParos();
+          })
+          .catch(function (err) {
+            _msgParos("modalParosAlerta", "err", "Error de conexión: " + err.message + ". Intenta de nuevo.");
+          })
+          .finally(function () {
+            btn.disabled = false;
+            btn.textContent = texto;
+          });
+      }
+
+      activarSugerenciasPedido("ppEnvOperario", "sugPpEnvOperario", null, () => ppOperariosLista);
+      activarSugerenciasPedido(
+        "ppRegOperario",
+        "sugPpRegOperario",
+        alElegirOperarioParos,
+        () => ppOperariosLista,
+      );
+      document.getElementById("ppRegOperario").addEventListener("keydown", function (e) {
+        if (e.key === "Enter") alElegirOperarioParos();
+      });
+
+
       function volverAlDashboard() {
         [
           "vistaPrincipal",
@@ -6680,6 +8162,8 @@
           "vistaClientesPlaneacion",
           "vistaUsuariosPlaneacion",
           "vistaProcesosPlaneacion",
+          "vistaParosOperario",
+          "vistaParosAdmin",
         ].forEach((id) => {
           document.getElementById(id).style.display = "none";
         });
