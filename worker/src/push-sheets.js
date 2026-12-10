@@ -269,7 +269,9 @@ export async function _filaParoSheets(env, idParo) {
     p.operario, // Operario
     p.supernumerario || "", // Supernumerario
     "Paros y permisos", // Cliente
-    p.motivo, // Proceso
+    // "Paros por: Baño" / "Permiso: Incapacidad": se entiende solo, sin mirar
+    // la columna Numero pedido.
+    (p.tipo === "permiso" ? "Permiso: " : "Paros por: ") + p.motivo, // Proceso
     0, // Unidades hora estandar
     "Ninguna", // Sublinea
     "Ninguna", // Evento
