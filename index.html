@@ -140,11 +140,6 @@
       .tarjetaApp-icono {
         font-size: 28px;
       }
-      .calc-grid {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 14px;
-      }
       .calc-valor-fijo {
         background: var(--gv-superficie-alt);
         border: 1px solid var(--gv-borde);
@@ -154,11 +149,7 @@
         color: var(--gv-texto);
         text-align: center;
       }
-      .calc-resultado .calc-valor-fijo {
-        background: var(--gv-celeste);
-        border-color: var(--gv-aquamarine);
-        color: var(--gv-jet);
-      }
+
 
       label {
         display: block;
@@ -1880,14 +1871,7 @@
           <span class="tarjetaApp-icono">📋</span>
           <span>Registro de producción</span>
         </button>
-        <button
-          type="button"
-          class="tarjetaApp"
-          onclick="abrirCalculadoraDesdeDashboard()"
-        >
-          <span class="tarjetaApp-icono">⏱️</span>
-          <span>Calculadora de tiempos</span>
-        </button>
+
         <button
           type="button"
           class="tarjetaApp"
@@ -4761,72 +4745,6 @@
       </div>
     </div>
 
-    <div
-      id="vistaCalculadora"
-      class="card"
-      style="display: none; max-width: 400px; margin: 60px auto"
-    >
-      <button
-        type="button"
-        class="btn-submit"
-        style="background: #6b7280; color: var(--gv-white); margin-bottom: 14px"
-        onclick="volverAlDashboard()"
-      >
-        ← Volver al Menú
-      </button>
-      <h1 style="margin-top: 0; font-size: 20px">Calculadora de tiempos</h1>
-
-      <div class="calc-grid">
-        <div>
-          <label>Unidades estándar</label>
-          <input
-            type="number"
-            id="calcUnidadesEstandar"
-            placeholder="Ej: 600"
-            oninput="actualizarCalculadora()"
-          />
-        </div>
-        <div>
-          <label>Cantidad de operarios</label>
-          <input
-            type="number"
-            id="calcCantidadOperarios"
-            placeholder="Ej: 1"
-            value="1"
-            min="1"
-            step="1"
-            oninput="actualizarCalculadora()"
-          />
-        </div>
-        <div>
-          <label>Tiempo</label>
-          <div class="calc-valor-fijo">1 hora (60 min)</div>
-        </div>
-        <div>
-          <label>Unidades caja</label>
-          <input
-            type="number"
-            id="calcUnidadesCaja"
-            placeholder="Ej: 24"
-            oninput="actualizarCalculadora()"
-          />
-        </div>
-        <div class="calc-resultado" style="grid-column: 1 / -1">
-          <label>Tiempo total</label>
-          <div id="calcResultado" class="calc-valor-fijo">--</div>
-        </div>
-      </div>
-
-      <label style="margin-top: 14px">Suplemento (descanso)</label>
-      <select
-        id="calcSuplementoMin"
-        onchange="actualizarCalculadora()"
-      ></select>
-
-      <label style="margin-top: 10px">Tiempo con suplemento</label>
-      <div id="calcResultadoConSuplemento" class="calc-valor-fijo">--</div>
-    </div>
-
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js"></script>
     <script src="api.js?v=20261110"></script>
     <script>
@@ -5113,7 +5031,7 @@
         ).join("");
       }
 
-      ["suplementoMin", "opSuplementoMin", "calcSuplementoMin"].forEach(
+      ["suplementoMin", "opSuplementoMin"].forEach(
         (id) => {
           document.getElementById(id).innerHTML = _generarOpcionesSuplemento();
         },
@@ -5236,10 +5154,7 @@
         }
       }
 
-      function abrirCalculadoraDesdeDashboard() {
-        document.getElementById("vistaDashboard").style.display = "none";
-        document.getElementById("vistaCalculadora").style.display = "block";
-      }
+
 
       // Apps externas (Vercel): se abren en pestaña nueva y el dashboard
       // queda intacto detrás, sin tocar la sesión de esta app.
@@ -8357,7 +8272,6 @@
         [
           "vistaPrincipal",
           "vistaOperario",
-          "vistaCalculadora",
           "vistaEdicionRegistros",
           "vistaSeguimientoPaquetes",
           "vistaControlTiempos",
@@ -8379,54 +8293,6 @@
         document.getElementById("vistaDashboard").style.display = "block";
       }
 
-      function actualizarCalculadora() {
-        const estandar = parseFloat(
-          document.getElementById("calcUnidadesEstandar").value,
-        );
-        const caja = parseFloat(
-          document.getElementById("calcUnidadesCaja").value,
-        );
-        const operariosTexto = document.getElementById(
-          "calcCantidadOperarios",
-        ).value;
-        const operarios = Number(operariosTexto);
-        const operariosValidos =
-          operariosTexto !== "" &&
-          Number.isInteger(operarios) &&
-          operarios >= 1;
-        const suplemento =
-          Number(document.getElementById("calcSuplementoMin").value) || 0;
-        const resultadoEl = document.getElementById("calcResultado");
-        const resultadoSuplementoEl = document.getElementById(
-          "calcResultadoConSuplemento",
-        );
-
-        if (
-          !estandar ||
-          estandar <= 0 ||
-          !caja ||
-          caja <= 0 ||
-          !operariosValidos
-        ) {
-          resultadoEl.textContent = "--";
-          resultadoSuplementoEl.textContent = "--";
-          return;
-        }
-
-        const minutosTotales = Math.round((caja * 60) / (estandar * operarios));
-        resultadoEl.textContent = _formatearMinutos(minutosTotales);
-
-        const minutosConSuplemento = minutosTotales + suplemento;
-        resultadoSuplementoEl.textContent =
-          _formatearMinutos(minutosConSuplemento);
-      }
-
-      function _formatearMinutos(totalMin) {
-        const horas = Math.floor(totalMin / 60);
-        const minutos = totalMin % 60;
-        return horas > 0 ? `${horas} h ${minutos} min` : `${minutos} min`;
-      }
-
       function volverALogin() {
         // Borra la cookie de sesión, si hay. No se espera la respuesta.
         llamarAPI("cerrarSesion", {}).catch(function () {});
@@ -8435,7 +8301,6 @@
           "vistaPrincipal",
           "vistaOperario",
           "vistaDashboard",
-          "vistaCalculadora",
           "vistaEdicionRegistros",
           "vistaSeguimientoPaquetes",
           "vistaControlTiempos",
@@ -8482,13 +8347,8 @@
           "opObservaciones",
           "loginPassword",
           "loginCedula",
-          "calcUnidadesEstandar",
-          "calcUnidadesCaja",
         ];
         camposAVaciar.forEach((id) => (document.getElementById(id).value = ""));
-        document.getElementById("calcResultado").textContent = "--";
-        document.getElementById("calcResultadoConSuplemento").textContent =
-          "--";
 
         // 3. Limpiar contenido de alertas, hints y confirmaciones
         const elementosACancelarText = [
@@ -8527,8 +8387,6 @@
         _resetFechaAdmin();
         document.getElementById("suplementoMin").value = "0";
         document.getElementById("opSuplementoMin").value = "0";
-        document.getElementById("calcSuplementoMin").value = "0";
-        document.getElementById("calcCantidadOperarios").value = "1";
 
         ["proceso", "opProceso"].forEach((id) => {
           const campo = document.getElementById(id);
