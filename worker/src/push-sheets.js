@@ -214,3 +214,180 @@ export async function _pushSeguimientoYMarcar(env, pedido) {
     // best-effort: se queda con sincronizado_sheets = 0.
   }
 }
+
+// ---------------- Paros y permisos (pendiente 19) ----------------
+// En D1 los paros viven en su propia tabla, pero en la hoja "Registros" van
+// como una fila más, con las mismas 26 columnas, para que Control_Horas,
+// Horas, Horas 2 y Validacion Horas sigan sumando el día completo de cada
+// operario. Sin unidades ni eficiencia: las hojas de eficiencia filtran por
+// "%" y no los cuentan. "ID D1" lleva una P delante (P15) para no chocar con
+// los ids de registros; por eso Apps Script compara "ID D1" como texto.
+// La misma fila la arma _filaParo en SyncD1AHojas.js: si cambia una, cambia
+// la otra.
+
+export function _idSheetsParo(idParo) {
+  return "P" + idParo;
+}
+
+function _loteSheetsParo(idParo) {
+  return "paro-" + idParo;
+}
+
+// Coordinador y supernumerario: los del último registro de trabajo del
+// operario, primero los del mismo día. Validacion Horas los busca por
+// operario en las filas de la hoja, y una fila con esos campos vacíos le
+// ganaría a la buena.
+export async function _filaParoSheets(env, idParo) {
+  const p = await env.DB.prepare(
+    "SELECT p.id, p.fecha, p.cedula_operario, p.operario, p.tipo, p.hora_inicio, " +
+      "p.hora_final, p.duracion_min, p.observacion, p.origen, p.registrado_por, " +
+      "m.nombre AS motivo, " +
+      "(SELECT r.coordinador FROM registros r WHERE r.cedula_operario = p.cedula_operario " +
+      "AND r.anulado = 0 ORDER BY (r.fecha = p.fecha) DESC, r.fecha DESC, r.id DESC LIMIT 1) AS coordinador, " +
+      "(SELECT r.supernumerario FROM registros r WHERE r.cedula_operario = p.cedula_operario " +
+      "AND r.anulado = 0 ORDER BY (r.fecha = p.fecha) DESC, r.fecha DESC, r.id DESC LIMIT 1) AS supernumerario " +
+      "FROM paros p JOIN motivos_paro m ON m.id = p.motivo_id WHERE p.id = ?",
+  )
+    .bind(idParo)
+    .first();
+  if (!p) return null;
+
+  const observacion = [
+    String(p.observacion || "").trim(),
+    p.origen === "administrativo" ? "Registrado por " + p.registrado_por : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const minutos = Number(p.duracion_min) || 0;
+
+  // El orden debe coincidir con HEADERS_REGISTROS de code.js.
+  return [
+    _loteSheetsParo(p.id), // Lote ID
+    p.fecha, // Fecha
+    p.coordinador || "", // Coordinador
+    p.cedula_operario, // Cedula operario
+    p.operario, // Operario
+    p.supernumerario || "", // Supernumerario
+    "Paros y permisos", // Cliente
+    p.motivo, // Proceso
+    0, // Unidades hora estandar
+    "Ninguna", // Sublinea
+    "Ninguna", // Evento
+    p.tipo === "permiso" ? "Permiso" : "Paro", // Numero pedido
+    "", // EAN
+    0, // Unidades totales procesadas
+    p.hora_inicio, // Hora inicio
+    p.hora_final, // Hora final
+    0, // Suplemento
+    observacion, // Observación
+    minutos, // Total tiempo (minutos)
+    "Procesos Internos", // Clasificacion proceso
+    Math.round((minutos / 60) * 100) / 100, // Tiempo total (horas)
+    0, // Unidades procesadas operario
+    0, // Unidades hora real
+    null, // Eficiencia (vacía)
+    _idSheetsParo(p.id), // ID D1
+    "", // Última acción
+  ];
+}
+
+// Paro nuevo → fila nueva en "Registros". Si falla, queda con
+// sincronizado_sheets = 0 y la reconciliación lo recoge. Solo marca
+// sincronizado: si la cascada cambió las horas entre medias, actualizar_sheets
+// sigue en 1 y la fila se reescribe aparte (_pushRegistros no reescribe una
+// fila que ya existe en la hoja).
+export async function _pushParoNuevoYMarcar(env, idParo) {
+  try {
+    const fila = await _filaParoSheets(env, idParo);
+    if (!fila) return; // se eliminó antes de que este push corriera
+    const res = await fetch(env.APPS_SCRIPT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({
+        action: "_pushRegistros",
+        token: env.APPS_SCRIPT_TOKEN,
+        datos: { filas: [fila] },
+      }),
+    });
+    const body = await res.json();
+    if (!body.success) return;
+    await env.DB.prepare("UPDATE paros SET sincronizado_sheets = 1 WHERE id = ?")
+      .bind(idParo)
+      .run();
+  } catch (err) {
+    // best-effort: la reconciliación lo recoge.
+  }
+}
+
+// Paro cuyas horas cambió la cascada → se reescribe su fila. La marca se
+// limpia solo si la hoja quedó con estas horas: con éxito, o con "no
+// encontrado" en un paro que ya se había escrito (la purga de la hoja lo
+// sacó). Si todavía no se había escrito, la marca queda y la reconciliación
+// reescribe la fila después del primer push.
+export async function _pushParoActualizadoYMarcar(env, idParo) {
+  try {
+    const fila = await _filaParoSheets(env, idParo);
+    if (!fila) return;
+    const res = await fetch(env.APPS_SCRIPT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({
+        action: "_actualizarFilaRegistro",
+        token: env.APPS_SCRIPT_TOKEN,
+        datos: { idRegistro: _idSheetsParo(idParo), valores: fila },
+      }),
+    });
+    const body = await res.json();
+    const noEsta = body.message === "ID D1 no encontrado en la hoja.";
+    if (!body.success && !noEsta) return;
+    await env.DB.prepare(
+      "UPDATE paros SET actualizar_sheets = 0 " +
+        "WHERE id = ? AND hora_inicio = ? AND hora_final = ?" +
+        (noEsta ? " AND sincronizado_sheets = 1" : ""),
+    )
+      .bind(idParo, fila[14], fila[15])
+      .run();
+  } catch (err) {
+    // best-effort: queda con actualizar_sheets = 1.
+  }
+}
+
+// Igual que _eliminarFilaRegistroSheets: eliminarParo ya dejó el paro en
+// paros_eliminar_sheets, y solo sale de la cola si la hoja confirmó.
+export async function _eliminarFilaParoSheets(env, idParo) {
+  let motivo = "";
+  try {
+    const res = await fetch(env.APPS_SCRIPT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({
+        action: "_eliminarFilaRegistro",
+        token: env.APPS_SCRIPT_TOKEN,
+        datos: {
+          idRegistro: _idSheetsParo(idParo),
+          loteId: _loteSheetsParo(idParo),
+        },
+      }),
+    });
+    const body = await res.json();
+    if (body.success || body.message === "ID D1 no encontrado en la hoja.") {
+      await env.DB.prepare("DELETE FROM paros_eliminar_sheets WHERE id_paro = ?")
+        .bind(idParo)
+        .run();
+      return;
+    }
+    motivo = String(body.message || "respuesta sin success");
+  } catch (err) {
+    motivo = "push: " + (err && err.message ? err.message : String(err));
+  }
+  try {
+    await env.DB.prepare(
+      "UPDATE paros_eliminar_sheets SET intentos = intentos + 1, ultimo_error = ? " +
+        "WHERE id_paro = ?",
+    )
+      .bind(motivo.slice(0, 300), idParo)
+      .run();
+  } catch (err) {
+    // La cola ya tiene el paro; la reconciliación lo reintenta.
+  }
+}

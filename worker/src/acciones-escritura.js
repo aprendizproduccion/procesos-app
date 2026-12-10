@@ -42,6 +42,7 @@ import {
   _pushFilaRegistroYMarcar,
   _eliminarFilaRegistroSheets,
   _pushSeguimientoYMarcar,
+  _pushParoActualizadoYMarcar,
 } from "./push-sheets.js";
 
 // Unidades solo enteras: un punto o una coma casi siempre es un separador de
@@ -84,9 +85,13 @@ export async function _aplicarCascadaSinFallar(env, cambios) {
 // actualiza por su cuenta van en yaAtendidos. Nunca lanza.
 export async function _trasCascada(env, ctx, aplicados, yaAtendidos) {
   if (!aplicados || aplicados.length === 0) return [];
-  // Los paros ajustados no van a Sheets ni tocan Seguimiento: solo registros.
+  // Los paros ajustados reescriben su fila en "Registros" (van ahí como
+  // filas marcadas), pero no tocan Seguimiento: no son de ningún pedido.
   const registros = aplicados.filter((c) => !c.esParo);
   registros.forEach((c) => ctx.waitUntil(_pushFilaRegistroYMarcar(env, c.id)));
+  aplicados
+    .filter((c) => c.esParo)
+    .forEach((c) => ctx.waitUntil(_pushParoActualizadoYMarcar(env, c.paroId)));
   const pedidos = [...new Set(registros.map((c) => c.pedido))].filter(
     (p) => !(yaAtendidos || []).includes(p),
   );

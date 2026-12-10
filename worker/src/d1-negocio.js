@@ -1198,7 +1198,7 @@ export async function _aplicarCascada(env, cambios) {
     cambios.map((c) =>
       c.esParo
         ? env.DB.prepare(
-            "UPDATE paros SET hora_inicio = ?, duracion_min = ? " +
+            "UPDATE paros SET hora_inicio = ?, duracion_min = ?, actualizar_sheets = 1 " +
               "WHERE id = ? AND hora_inicio_auto = 1 " +
               "AND TRIM(hora_inicio) = ? AND TRIM(hora_final) = ?",
           ).bind(

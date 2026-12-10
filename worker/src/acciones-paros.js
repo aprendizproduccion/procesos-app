@@ -2,8 +2,9 @@
 // motivos_paro (lista fija por tipo, sin "Otro") y paros (cada envío).
 // Los paros son parte de la cadena de horas del operario junto con sus
 // registros de trabajo (ver _sqlFinesJornada y _filasActivasDia en
-// d1-negocio.js), pero no se copian a la hoja Registros ni cuentan en
-// eficiencia, Control tiempos ni Seguimiento.
+// d1-negocio.js), pero no cuentan en eficiencia, Control tiempos ni
+// Seguimiento. En la hoja "Registros" sí van, como filas marcadas, para que
+// las hojas de horas sigan sumando el día completo (ver push-sheets.js).
 // Todas estas acciones exigen sesión en cualquier modo (PERMISOS_POR_ACCION
 // en index.js): las del operario con su rol; las demás con el rol supervisor
 // (Administrativo). Planeación no recibe nada de este módulo.
@@ -32,6 +33,7 @@ import {
 } from "./d1-negocio.js";
 
 import { _aplicarCascadaSinFallar, _trasCascada } from "./acciones-escritura.js";
+import { _pushParoNuevoYMarcar, _eliminarFilaParoSheets } from "./push-sheets.js";
 
 const TIPOS = ["paro", "permiso"];
 const PATRON_HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -387,6 +389,7 @@ export const accionesParos = {
         );
       }
 
+      ctx.waitUntil(_pushParoNuevoYMarcar(env, insercion.meta.last_row_id));
       const respuesta = {
         success: true,
         id: insercion.meta.last_row_id,
@@ -531,6 +534,7 @@ export const accionesParos = {
           _ahoraISO(),
         )
         .run();
+      ctx.waitUntil(_pushParoNuevoYMarcar(env, insercion.meta.last_row_id));
       const respuesta = {
         success: true,
         id: insercion.meta.last_row_id,
@@ -681,8 +685,9 @@ export const accionesParos = {
       return { success: true, requiereConfirmacion: true, paro: resumen, ajustes };
     }
 
-    // La auditoría va primero y solo si el paro sigue igual; el DELETE con
-    // las mismas condiciones. En un batch: o quedan las dos cosas o ninguna.
+    // La auditoría y la cola de borrado en la hoja van primero, solo si el
+    // paro sigue igual; el DELETE con las mismas condiciones. En un batch: o
+    // quedan las tres cosas o ninguna.
     const condicion = "SELECT 1 FROM paros WHERE id = ? AND hora_inicio = ? AND hora_final = ?";
     const condBinds = [paro.id, paro.hora_inicio, paro.hora_final];
     const resultados = await env.DB.batch([
@@ -700,15 +705,22 @@ export const accionesParos = {
         ...condBinds,
       ),
       env.DB.prepare(
+        "INSERT OR REPLACE INTO paros_eliminar_sheets (id_paro, creado_en, intentos) " +
+          "SELECT ?, ?, 0 WHERE EXISTS (" +
+          condicion +
+          ")",
+      ).bind(paro.id, _ahoraISO(), ...condBinds),
+      env.DB.prepare(
         "DELETE FROM paros WHERE id = ? AND hora_inicio = ? AND hora_final = ?",
       ).bind(...condBinds),
     ]);
-    if (resultados[1].meta.changes === 0) {
+    if (resultados[2].meta.changes === 0) {
       throw new Error(
         "Este paro cambió o ya fue eliminado por otra persona. Actualiza la lista e intenta de nuevo.",
       );
     }
 
+    ctx.waitUntil(_eliminarFilaParoSheets(env, paro.id));
     const aplicados = await _aplicarCascadaSinFallar(env, plan.cambios);
     const cadenaAjustada = await _trasCascada(env, ctx, aplicados, []);
     return { success: true, id: paro.id, cadenaAjustada };
