@@ -1270,6 +1270,11 @@
       .pp-tabla-wrap {
         overflow-x: auto;
       }
+      /* .hint sube 8px para pegarse al campo de arriba; dentro de un
+         contenedor con scroll ese margen negativo lo recorta. */
+      .pp-tabla-wrap > .hint {
+        margin-top: 0;
+      }
       .pp-tabla-wrap table {
         width: 100%;
         border-collapse: collapse;
