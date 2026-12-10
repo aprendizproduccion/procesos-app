@@ -240,8 +240,13 @@ const manejador = {
     } catch (err) {
       if (_esErrorInesperado(err)) {
         Sentry.captureException(err, { tags: { accion: action } });
+        return json({ success: false, message: err.message }, 500);
       }
-      return json({ success: false, message: err.message }, 500);
+      // Validación de negocio: el usuario ve el mensaje. Va con 400 y al log
+      // con la acción, para separar los errores del usuario de las fallas
+      // nuestras (500 + Sentry).
+      console.warn("validación: " + action + " — " + err.message);
+      return json({ success: false, message: err.message }, 400);
     }
   },
 };
