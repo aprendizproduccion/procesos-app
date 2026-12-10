@@ -68,7 +68,7 @@ function _repartirEntero(total, n) {
 
 // La fila tocada ya quedó en D1: si la cascada falla, no se le falla al
 // usuario. Los posteriores quedan como hoy (sin ajustar) y queda el log.
-async function _aplicarCascadaSinFallar(env, cambios) {
+export async function _aplicarCascadaSinFallar(env, cambios) {
   try {
     return await _aplicarCascada(env, cambios);
   } catch (err) {
@@ -82,7 +82,7 @@ async function _aplicarCascadaSinFallar(env, cambios) {
 // recoge si el push falla) y refresco de "Seguimiento paquetes" de los pedidos
 // cerrados que tocó, porque cambió su eficiencia. Los pedidos que la acción ya
 // actualiza por su cuenta van en yaAtendidos. Nunca lanza.
-async function _trasCascada(env, ctx, aplicados, yaAtendidos) {
+export async function _trasCascada(env, ctx, aplicados, yaAtendidos) {
   if (!aplicados || aplicados.length === 0) return [];
   // Los paros ajustados no van a Sheets ni tocan Seguimiento: solo registros.
   const registros = aplicados.filter((c) => !c.esParo);

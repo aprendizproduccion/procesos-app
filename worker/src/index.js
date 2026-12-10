@@ -4,6 +4,7 @@ import { accionesEscritura } from "./acciones-escritura.js";
 import { accionesPlaneacion } from "./acciones-planeacion.js";
 import { accionesUsuarios } from "./acciones-usuarios.js";
 import { accionesProcesos } from "./acciones-procesos.js";
+import { accionesParos } from "./acciones-paros.js";
 import * as Sentry from "@sentry/cloudflare";
 import { _reconciliarSeguimientoD1 } from "./d1-negocio.js";
 import {
@@ -23,8 +24,8 @@ const ACCIONES_PUBLICAS = new Set([
 
 // Acciones que exigen sesión de ciertos roles en cualquier modo, también en
 // mixto. Sin sesión → 401 sesionVencida (lleva al login); con sesión de otro
-// rol → 403. Solo entran aquí las acciones de Planeación; las de los demás
-// roles están en ROLES_CON_SESION.
+// rol → 403. Entran aquí las acciones de Planeación y las del módulo Paros y
+// permisos; las demás de operario y supervisor están en ROLES_CON_SESION.
 const PERMISOS_POR_ACCION = {
   obtenerPedidosPlaneacion: ["planeacion"],
   obtenerClientesPlaneacion: ["planeacion"],
@@ -59,6 +60,20 @@ const PERMISOS_POR_ACCION = {
   recalcularEstandarRegistros: ["planeacion"],
   obtenerProcesosRegistrosPedido: ["planeacion"],
   moverRegistrosProceso: ["planeacion"],
+  // Pendiente 19, Paros y permisos: acciones nuevas, sin páginas viejas en
+  // caché que cuidar, así que exigen sesión también en mixto.
+  obtenerParosOperario: ["operario"],
+  submitParoOperario: ["operario"],
+  listarOperariosParos: ["supervisor"],
+  obtenerJornadaParos: ["supervisor"],
+  registrarParoPorOtro: ["supervisor"],
+  obtenerEnviosParos: ["supervisor"],
+  eliminarParo: ["supervisor"],
+  obtenerMotivosParoAdmin: ["supervisor"],
+  guardarMotivoParo: ["supervisor"],
+  ordenarMotivosParo: ["supervisor"],
+  obtenerLimpiezaParos: ["supervisor"],
+  limpiarParos: ["supervisor"],
 };
 
 // Corte del login (C1): roles que pueden llamar el resto de acciones no
@@ -260,6 +275,7 @@ const ACCIONES = {
   ...accionesPlaneacion,
   ...accionesUsuarios,
   ...accionesProcesos,
+  ...accionesParos,
 };
 
 function json(data, status = 200) {
