@@ -2284,27 +2284,29 @@
 
         <!-- Motivos -->
         <div id="ppTabMotivos" style="display: none">
-          <p class="hint">
-            El orden de la lista es el del operario: los 5 primeros salen como
-            botones grandes. Desactivar solo saca el motivo de la lista; los
-            envíos viejos lo siguen mostrando.
+          <p class="hint" style="margin-top: 0">
+            El orden de cada lista es el mismo en que el operario ve los
+            motivos en su buscador. Desactivar solo saca el motivo de la lista;
+            los envíos viejos lo siguen mostrando.
           </p>
           <div class="row2">
             <div>
               <h2 style="font-size: var(--gv-subtitulo)">Paro</h2>
-              <div id="ppMotivosParo"></div>
-              <div class="add-row" style="margin-top: 10px">
+              <!-- Arriba de la lista: se agrega sin bajar hasta el final. -->
+              <div class="add-row" style="margin-bottom: 10px">
                 <input id="ppNuevoMotivoParo" maxlength="60" placeholder="Nuevo motivo de paro" />
                 <button type="button" class="btn-gv-mini" onclick="agregarMotivoParo('paro')">+ Agregar</button>
               </div>
+              <div id="ppMotivosParo"></div>
             </div>
             <div>
               <h2 style="font-size: var(--gv-subtitulo)">Permiso</h2>
-              <div id="ppMotivosPermiso"></div>
-              <div class="add-row" style="margin-top: 10px">
+              <!-- Arriba de la lista: se agrega sin bajar hasta el final. -->
+              <div class="add-row" style="margin-bottom: 10px">
                 <input id="ppNuevoMotivoPermiso" maxlength="60" placeholder="Nuevo motivo de permiso" />
                 <button type="button" class="btn-gv-mini" onclick="agregarMotivoParo('permiso')">+ Agregar</button>
               </div>
+              <div id="ppMotivosPermiso"></div>
             </div>
           </div>
         </div>
