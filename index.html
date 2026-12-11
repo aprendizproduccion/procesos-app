@@ -4460,7 +4460,7 @@
             />
           </div>
           <div id="personaPlCampoMaestra">
-            <label for="personaPlMaestra">Clave maestra</label>
+            <label for="personaPlMaestra">Tu contraseña</label>
             <input id="personaPlMaestra" type="password" autocomplete="off" />
           </div>
           <div class="row2">
@@ -13536,7 +13536,8 @@
         _pintarFormPersonaPl();
       }
 
-      // Formularios del modal: nombre del rol, contraseña y clave maestra.
+      // Formularios del modal: nombre del rol, contraseña nueva y la
+      // contraseña de quien está en sesión.
       const PL_FORM_CUENTA = {
         crear: {
           titulo: "Crear cuenta de ",
@@ -13762,13 +13763,13 @@
           return;
         }
         const password = document.getElementById("personaPlClave").value;
-        const claveMaestra = document.getElementById("personaPlMaestra").value;
+        const clavePropia = document.getElementById("personaPlMaestra").value;
         if (f.estado) {
-          if (!claveMaestra) return _error("Escribe la clave maestra.");
+          if (!clavePropia) return _error("Escribe tu contraseña.");
           const cuentas = p.cuentas.filter((c) => c.activa).length;
           _enviarPersonaPl(
             "cambiarEstadoPersona",
-            { cedula: p.cedula, accion: f.estado, claveMaestra },
+            { cedula: p.cedula, accion: f.estado, clavePropia },
             f.estado === "desactivar"
               ? cuentas
                 ? "Desactivada, con sus cuentas."
@@ -13779,12 +13780,12 @@
         }
         if (f.clave && password.length < 8)
           return _error("La contraseña debe tener al menos 8 caracteres.");
-        if (!claveMaestra) return _error("Escribe la clave maestra.");
+        if (!clavePropia) return _error("Escribe tu contraseña.");
         const datos = {
           cedula: p.cedula,
           rol: f.rol,
           accion: f.accion,
-          claveMaestra,
+          clavePropia,
         };
         if (f.clave) datos.password = password;
         const hecho = {

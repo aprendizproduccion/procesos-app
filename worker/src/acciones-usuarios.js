@@ -39,6 +39,7 @@ import {
 } from "./d1-negocio.js";
 import {
   hashClave,
+  verificarClave,
   textosIguales,
   registrarFalloYEsperar,
   borrarIntentos,
@@ -94,13 +95,22 @@ function _auditoria(env, sesion, fila) {
   );
 }
 
-// Misma protección que establecerClaveUsuario: demora por IP con cada fallo.
-async function _exigirClaveMaestra(env, ip, clave) {
-  if (!env.CLAVE_MAESTRA) throw new Error("CLAVE_MAESTRA no está configurada.");
-  const llave = "maestra:" + (ip || "desconocida");
-  if (!(await textosIguales(String(clave || ""), env.CLAVE_MAESTRA))) {
+// Pide la contraseña de la cuenta con la que se entró antes de tocar cuentas
+// o de desactivar y eliminar personas: una pestaña abierta no basta. Usa el
+// mismo contador "ced:<cédula>" que el login, así que con la sesión abierta no
+// se gana ningún intento extra. La clave maestra queda solo para
+// establecerClaveUsuario (consola).
+async function _exigirClavePropia(env, sesion, clave) {
+  const cedula = String(sesion.cedula || "");
+  const llave = "ced:" + cedula;
+  const fila = await env.DB.prepare(
+    "SELECT hash, sal, iteraciones FROM usuarios WHERE cedula = ? AND rol = ? AND activo = 1",
+  )
+    .bind(cedula, sesion.rol)
+    .first();
+  if (!fila || !(await verificarClave(String(clave || ""), fila))) {
     await registrarFalloYEsperar(env, [llave]);
-    throw new Error("Clave maestra incorrecta.");
+    throw new Error("Tu contraseña no es correcta.");
   }
   await borrarIntentos(env, [llave]);
 }
@@ -740,9 +750,10 @@ export const accionesUsuarios = {
     throw new Error("Acción de rol no válida.");
   },
 
-  // U2a: cuentas de Administrativo y Planeación, todas con la clave maestra.
+  // U2a: cuentas de Administrativo y Planeación, todas con la contraseña de
+  // quien está en sesión.
   // datos: { cedula, rol: "administrativo"|"planeacion", accion, password,
-  //   claveMaestra }
+  //   clavePropia }
   // - crear y clave (cambiar contraseña) piden la contraseña nueva.
   // - Cada cambio sube `version`: las sesiones abiertas de esa cuenta se
   //   cierran al instante.
@@ -760,7 +771,7 @@ export const accionesUsuarios = {
       )
     )
       throw new Error("Acción de cuenta no válida.");
-    await _exigirClaveMaestra(env, ip, datos.claveMaestra);
+    await _exigirClavePropia(env, sesion, datos.clavePropia);
 
     const p = await _personaExigida(env, datos);
     if (p.esGrupo === 1) throw new Error("Un área no puede tener cuenta.");
@@ -1037,14 +1048,14 @@ export const accionesUsuarios = {
   },
 
   // Desactivar, reactivar o eliminar a una persona.
-  // datos: { cedula, accion: "desactivar"|"reactivar"|"eliminar", claveMaestra }
-  // - desactivar (clave maestra): también sus cuentas, con `version` + 1 para
+  // datos: { cedula, accion: "desactivar"|"reactivar"|"eliminar", clavePropia }
+  // - desactivar (tu contraseña): también sus cuentas, con `version` + 1 para
   //   cerrar sus sesiones; nadie se desactiva a sí mismo. Sus roles de
   //   coordinador y supernumerario salen de los selectores solos (leen solo
   //   personas activas).
   // - reactivar: sin clave; el nombre no puede chocar con otro activo. Sus
   //   cuentas no vuelven solas.
-  // - eliminar (clave maestra, solo inactiva): borra la persona y sus
+  // - eliminar (tu contraseña, solo inactiva): borra la persona y sus
   //   cuentas; sus nombres de rol con registros quedan inactivos y los demás
   //   se borran. Sus registros no se tocan.
   async cambiarEstadoPersona(datos, env, ctx, ip, sesion) {
@@ -1053,7 +1064,7 @@ export const accionesUsuarios = {
     if (!["desactivar", "reactivar", "eliminar"].includes(accion))
       throw new Error("Acción no válida.");
     if (accion !== "reactivar")
-      await _exigirClaveMaestra(env, ip, datos.claveMaestra);
+      await _exigirClavePropia(env, sesion, datos.clavePropia);
     const p = await _personaExigida(env, datos);
     const ahora = _ahoraISO();
     const base = { tabla: "operarios", llave: p.cedula };
