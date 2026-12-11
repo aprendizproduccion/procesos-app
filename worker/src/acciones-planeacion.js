@@ -1324,6 +1324,9 @@ export const accionesPlaneacion = {
           sublineas: [],
           conRegistros: false,
           porEtapas: false,
+          // tipo = 'pedido' (11-12): pedido viejo de la hoja marcado a mano;
+          // va en Pedidos aunque no tenga EAN que cuenten.
+          marcadoPedido: false,
           unidadesPedidas: 0,
           unidadesEan: 0,
           nReferentes: 0,
@@ -1336,6 +1339,7 @@ export const accionesPlaneacion = {
       const e = _entrada(f.pedido);
       e.conRegistros = e.conRegistros || f.conRegistros === 1;
       e.porEtapas = e.porEtapas || f.tipo === "etapas";
+      e.marcadoPedido = e.marcadoPedido || f.tipo === "pedido";
       e.unidadesPedidas = Math.max(
         e.unidadesPedidas,
         Number(f.unidadesPedidas) || 0,
@@ -1443,8 +1447,9 @@ export const accionesPlaneacion = {
         // [{ nombre, orden, meta, procesadas }] en orden; vacío si no es por etapas.
         etapas: e.porEtapas ? etapasPorPedido.get(e.pedido) || [] : [],
         // Sin EAN que cuenten (solo EAN 0 sin límite o sin unidades, o sin
-        // EAN): es una actividad. Mismo criterio que Seguimiento paquetes.
-        actividad: e.nReferentes === 0,
+        // EAN): es una actividad. Mismo criterio que Seguimiento paquetes,
+        // salvo los marcados a mano como pedido (pedidos.tipo = 'pedido').
+        actividad: e.nReferentes === 0 && !e.marcadoPedido,
         // "Cumple" o "No cumple" si está cerrado; "" si sigue abierto.
         cierre: cierrePorPedido.get(e.pedido) || "",
         soloEnValidacion: reales.length === 0,
