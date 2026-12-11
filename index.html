@@ -4452,16 +4452,44 @@
           </div>
           <div id="personaPlCampoClave">
             <label for="personaPlClave">Contraseña nueva</label>
-            <input
-              id="personaPlClave"
-              type="password"
-              maxlength="200"
-              autocomplete="new-password"
-            />
+            <div style="position: relative">
+              <input
+                id="personaPlClave"
+                type="password"
+                maxlength="200"
+                autocomplete="new-password"
+                style="padding-right: 42px"
+              />
+              <button
+                type="button"
+                class="btn-ojo-pl"
+                aria-label="Mostrar contraseña"
+                onclick="alternarVerClave('personaPlClave', this)"
+                style="position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: none; border: none; cursor: pointer; padding: 4px; margin: 0; width: auto; min-height: 0; line-height: 1; color: #666; display: flex"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z" /><circle cx="12" cy="12" r="3" /></svg>
+              </button>
+            </div>
           </div>
           <div id="personaPlCampoMaestra">
             <label for="personaPlMaestra">Tu contraseña</label>
-            <input id="personaPlMaestra" type="password" autocomplete="off" />
+            <div style="position: relative">
+              <input
+                id="personaPlMaestra"
+                type="password"
+                autocomplete="off"
+                style="padding-right: 42px"
+              />
+              <button
+                type="button"
+                class="btn-ojo-pl"
+                aria-label="Mostrar contraseña"
+                onclick="alternarVerClave('personaPlMaestra', this)"
+                style="position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: none; border: none; cursor: pointer; padding: 4px; margin: 0; width: auto; min-height: 0; line-height: 1; color: #666; display: flex"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z" /><circle cx="12" cy="12" r="3" /></svg>
+              </button>
+            </div>
           </div>
           <div class="row2">
             <button
@@ -4477,6 +4505,8 @@
               onclick="enviarFormPersonaPl()"
             ></button>
           </div>
+          <!-- Errores y "Guardando..." del formulario, junto a sus botones. -->
+          <div id="personaPlFormAlerta"></div>
         </div>
         <button
           type="button"
@@ -8524,6 +8554,18 @@
           input.type = "password";
           btn.innerHTML = SVG_OJO;
         }
+      }
+
+      // Ojo de los campos de contraseña del modal de persona (Usuarios).
+      function alternarVerClave(idInput, btn) {
+        const input = document.getElementById(idInput);
+        const ver = input.type === "password";
+        input.type = ver ? "text" : "password";
+        btn.innerHTML = ver ? SVG_OJO_TACHADO : SVG_OJO;
+        btn.setAttribute(
+          "aria-label",
+          ver ? "Ocultar contraseña" : "Mostrar contraseña",
+        );
       }
 
       document
@@ -13594,9 +13636,17 @@
       function _abrirFormPersonaPl(form, foco) {
         plPersonaForm = form;
         document.getElementById("personaPlAlerta").innerHTML = "";
-        ["personaPlClave", "personaPlMaestra"].forEach(
-          (id) => (document.getElementById(id).value = ""),
-        );
+        document.getElementById("personaPlFormAlerta").innerHTML = "";
+        ["personaPlClave", "personaPlMaestra"].forEach((id) => {
+          const input = document.getElementById(id);
+          input.value = "";
+          input.type = "password";
+          const ojo = input.parentElement.querySelector(".btn-ojo-pl");
+          if (ojo) {
+            ojo.innerHTML = SVG_OJO;
+            ojo.setAttribute("aria-label", "Mostrar contraseña");
+          }
+        });
         _pintarFormPersonaPl();
         const campo = document.getElementById(foco);
         campo.focus();
@@ -13740,9 +13790,11 @@
         const f = plPersonaForm;
         const p = _personaPl(plPersona);
         if (!f || !p || plPersonaEnCurso) return;
-        const alerta = document.getElementById("personaPlAlerta");
-        const _error = (m) =>
-          (alerta.innerHTML = `<div class="msg err">${escapeHtml(m)}</div>`);
+        const alerta = document.getElementById("personaPlFormAlerta");
+        const _error = (m) => {
+          alerta.innerHTML = `<div class="msg err">${escapeHtml(m)}</div>`;
+          alerta.scrollIntoView({ block: "nearest" });
+        };
         if (f.nombre) {
           const nombre = document
             .getElementById("personaPlNombre")
@@ -13804,10 +13856,16 @@
 
       function _enviarPersonaPl(accionApi, datos, textoOk) {
         const cedula = plPersona;
-        const alerta = document.getElementById("personaPlAlerta");
+        const alertaArriba = document.getElementById("personaPlAlerta");
+        const alertaForm = document.getElementById("personaPlFormAlerta");
+        // Con un formulario abierto, "Guardando..." y los errores van debajo
+        // de sus botones; el éxito va arriba, porque el formulario se cierra.
+        const enForm = !!plPersonaForm;
         plPersonaEnCurso = true;
         _pintarPersonaPl();
-        alerta.innerHTML = '<p class="hint">Guardando...</p>';
+        if (enForm) alertaArriba.innerHTML = "";
+        (enForm ? alertaForm : alertaArriba).innerHTML =
+          '<p class="hint">Guardando...</p>';
         const terminar = function (html) {
           plPersonaEnCurso = false;
           document.getElementById("personaPlMaestra").value = "";
@@ -13818,7 +13876,15 @@
             return;
           }
           _pintarPersonaPl();
-          alerta.innerHTML = html;
+          if (plPersonaForm) {
+            alertaForm.innerHTML = html;
+            alertaForm.scrollIntoView({ block: "nearest" });
+            if (plPersonaForm.maestra)
+              document.getElementById("personaPlMaestra").focus();
+          } else {
+            alertaForm.innerHTML = "";
+            alertaArriba.innerHTML = html;
+          }
         };
         llamarAPI(accionApi, datos)
           .then(function (res) {
