@@ -10567,13 +10567,13 @@
         // Editar se ve siempre (hasta el corte, solo para conocer el
         // formulario); un pedido que solo está en Validación eanes se corrige
         // en la hoja.
-        // Por etapas: el botón abre la misma vista con sus etapas, y editar
-        // todavía no está disponible.
+        // Por etapas: el botón abre la misma vista con sus etapas, y Editar
+        // agrega, quita o reordena etapas (E1c, 11-12).
         const botones =
           `<button type="button" class="btn-gv-mini btn-gv-contorno" data-eanes-pl="${indice}">` +
           (p.porEtapas ? "Etapas" : `EAN (${p.eanes})`) +
           `</button>` +
-          (p.soloEnValidacion || p.porEtapas
+          (p.soloEnValidacion
             ? ""
             : `<button type="button" class="btn-gv-mini btn-gv-contorno" data-editar-pl="${indice}">Editar</button>`) +
           (plEdicionPedidos && !p.conRegistros
@@ -12075,6 +12075,9 @@
               : "Sin fecha";
             cpSublineas = e.sublineas.map((s) => s.sublinea);
             cpProcesos = e.procesos.map((p) => ({ ...p, link: p.link || "" }));
+            // Por etapas (E1c, 11-12): mismo formulario con la casilla
+            // "Cuenta unidades" y el botón ↑.
+            cpTipo = e.porEtapas ? "etapas" : "pedido";
             _pintarTipoCp();
             _pintarSublineasCp();
             _pintarProcesosCp();
@@ -12112,8 +12115,14 @@
               avisos.push(
                 `<p class="hint">El cliente "${escapeHtml(e.cliente)}" no está así en la lista de activos: se conserva si no lo cambias.</p>`,
               );
+            if (e.porEtapas && e.justificado)
+              avisos.push(
+                '<div class="msg warn">El pedido se cerró con justificación: sus etapas quedan fijas. Puedes cambiar cliente, evento, clasificación y los procesos que no cuentan.</div>',
+              );
             avisos.push(
-              '<p class="hint">Cliente, evento y clasificación se aplican a todas las sublíneas y a los registros del pedido. Las sublíneas con EAN y los procesos con registros no se pueden quitar.</p>',
+              e.porEtapas
+                ? '<p class="hint">Pedido por etapas: la sublínea y la meta (unidades pedidas) no se cambian; si están mal, elimínalo y créalo de nuevo. Una etapa nueva tiene la misma meta. Las etapas con registros no se quitan ni dejan de contar, pero sí se reordenan.</p>'
+                : '<p class="hint">Cliente, evento y clasificación se aplican a todas las sublíneas y a los registros del pedido. Las sublíneas con EAN y los procesos con registros no se pueden quitar.</p>',
             );
             document.getElementById("cpAviso").innerHTML = avisos.join("");
             document.getElementById("btnCrearPedido").disabled =
@@ -12135,8 +12144,9 @@
       // Pedido por etapas (24-11): cada proceso marcado "Cuenta unidades" es
       // una etapa, en el orden de la lista, con meta igual a las unidades
       // pedidas. Los demás se registran sin sumar.
+      // Al editar (E1c, 11-12) cpTipo viene del pedido.
       function _porEtapasCp() {
-        return cpTipo === "etapas" && cpPedidoEditar === "";
+        return cpTipo === "etapas";
       }
 
       function _pintarTipoCp() {
@@ -12154,6 +12164,12 @@
         document.getElementById("cpTipoGrupo").style.display = editar
           ? "none"
           : "";
+        // Por etapas, al editar: la sublínea queda fija (sus etapas van con
+        // ella), así que no se muestra el buscador.
+        document
+          .getElementById("cpSublinea")
+          .closest(".campo-sugerencias").style.display =
+          editar && cpTipo === "etapas" ? "none" : "";
         document.getElementById("cpBloquePedido").style.display =
           interna || !unidadesVisibles ? "none" : "";
         document.getElementById("cpUnidades").disabled = !unidadesEditables;
@@ -12178,7 +12194,10 @@
               ? "Crear pedido por etapas"
               : "Crear pedido";
         document.getElementById("cpProcesosHint").textContent = _porEtapasCp()
-          ? 'Marca "Cuenta unidades" en cada proceso que es una etapa: cada etapa tiene como meta las unidades pedidas, en el orden de la lista (↑ para subirla). Los demás se registran sin sumar. Lleva una sola sublínea.'
+          ? 'Marca "Cuenta unidades" en cada proceso que es una etapa: cada etapa tiene como meta las unidades pedidas, en el orden de la lista (↑ para subirla). Los demás se registran sin sumar. ' +
+            (editar
+              ? "Una etapa con registros no se quita ni deja de contar."
+              : "Lleva una sola sublínea.")
           : "Elige uno de la lista para agregarlo. Solo procesos activos del catálogo, con su estándar y su link. Si falta uno, créalo en el módulo Procesos.";
         document.getElementById("btnCrearPedido").textContent = editar
           ? "Guardar cambios"
@@ -12321,6 +12340,8 @@
           return;
         }
         const porEtapas = _porEtapasCp();
+        // Justificado (E1c): las etapas quedan fijas.
+        const etapasFijas = !!(cpEdicion && cpEdicion.justificado);
         let numEtapa = 0;
         cont.innerHTML = cpProcesos
           .map(function (p, i) {
@@ -12354,7 +12375,12 @@
                 ? `<a href="${escapeHtml(p.link)}" target="_blank" rel="noopener">Abrir link</a>`
                 : "Link: " + escapeHtml(p.link);
             const notas = [];
-            if (fijo) notas.push("Tiene registros: no se puede quitar.");
+            if (fijo)
+              notas.push(
+                porEtapas
+                  ? "Tiene registros: no se puede quitar ni cambiar si cuenta unidades."
+                  : "Tiene registros: no se puede quitar.",
+              );
             if (
               delPedido &&
               p.enCatalogo &&
@@ -12367,7 +12393,7 @@
             return (
               `<div class="cp-proceso">` +
               `<div class="cp-proceso-cabecera"><strong>${escapeHtml(p.nombre)}</strong>${etiquetas}` +
-              (porEtapas && i > 0
+              (porEtapas && i > 0 && !etapasFijas
                 ? `<button type="button" aria-label="Subir ${escapeHtml(p.nombre)}" title="Subir" data-subir-proc="${i}">↑</button>`
                 : "") +
               (fijo
@@ -12376,7 +12402,7 @@
               `</div>` +
               `<div class="hint" style="margin: 2px 0 0">${escapeHtml(estandar)} · ${link}</div>` +
               (porEtapas
-                ? `<label class="cp-casilla"><input type="checkbox" data-cuenta-proc="${i}"${p.cuenta ? " checked" : ""} /> Cuenta unidades (etapa)</label>`
+                ? `<label class="cp-casilla"><input type="checkbox" data-cuenta-proc="${i}"${p.cuenta ? " checked" : ""}${fijo || etapasFijas ? " disabled" : ""} /> Cuenta unidades (etapa)</label>`
                 : "") +
               (notas.length
                 ? `<p class="hint">${escapeHtml(notas.join(" "))}</p>`
@@ -12742,11 +12768,48 @@
         if (nuevos.length) lineas.push("Procesos nuevos: " + nuevos.join(", "));
         if (quitados.length)
           lineas.push("Procesos que se quitan: " + quitados.join(", "));
-        return { lineas, tocaRegistros };
+        // Etapas (E1c, 11-12)
+        let reabre = false;
+        if (e.porEtapas) {
+          const eraEtapa = new Map(
+            e.procesos.map((p) => [n(p.nombre), !!p.cuenta]),
+          );
+          const etapasAntes = e.procesos
+            .filter((p) => p.cuenta)
+            .sort((a, b) => a.orden - b.orden)
+            .map((p) => p.nombre);
+          const etapasDespues = d.procesos
+            .filter((p) => p.cuenta)
+            .map((p) => p.nombre);
+          const despuesSet = new Set(etapasDespues.map(n));
+          const etapasNuevas = etapasDespues.filter(
+            (x) => !eraEtapa.get(n(x)),
+          );
+          const etapasQuitadas = etapasAntes.filter(
+            (x) => !despuesSet.has(n(x)),
+          );
+          if (etapasNuevas.length)
+            lineas.push(
+              "Etapas nuevas (meta de " +
+                _fmtUnidades(e.unidadesPedidas) +
+                " unidades cada una): " +
+                etapasNuevas.join(", "),
+            );
+          if (etapasQuitadas.length)
+            lineas.push("Etapas que se quitan: " + etapasQuitadas.join(", "));
+          if (etapasAntes.map(n).join("|") !== etapasDespues.map(n).join("|"))
+            lineas.push(
+              "Etapas: " +
+                etapasDespues.map((x, i) => i + 1 + ". " + x).join(" · "),
+            );
+          const pl = plPedidos.find((p) => p.pedido === d.pedido);
+          reabre = !!(pl && pl.cierre === "Cumple" && etapasNuevas.length);
+        }
+        return { lineas, tocaRegistros, reabre };
       }
 
       function _confirmarEditarPedidoCp(d) {
-        const { lineas, tocaRegistros } = _cambiosEdicionCp(d);
+        const { lineas, tocaRegistros, reabre } = _cambiosEdicionCp(d);
         if (!lineas.length) {
           document.getElementById("cpResultado").innerHTML =
             '<div class="msg info">No hay cambios por guardar.</div>';
@@ -12762,6 +12825,9 @@
           lineas.join("\n• ") +
           (tocaRegistros && conRegistros
             ? '\n\nLos registros del pedido también tomarán estos datos. La hoja "Registros" se pone al día en los próximos minutos.'
+            : "") +
+          (reabre
+            ? '\n\nEl pedido está cerrado (Cumple): con la etapa nueva se reabre y sale de "Seguimiento paquetes" hasta que todas las etapas lleguen a la meta.'
             : "");
         pedirConfirmarPl(
           "¿Guardar los cambios?",
@@ -12807,7 +12873,12 @@
                       : "") +
                     (res.seguimientoActualizado
                       ? '\nSe actualizó su fila de "Seguimiento paquetes".'
-                      : ""),
+                      : "") +
+                    (res.efecto === "reabre"
+                      ? "\nEl pedido se reabrió: vuelve a cerrar cuando todas sus etapas lleguen a la meta."
+                      : res.efecto === "cierra"
+                        ? "\nEl pedido quedó cerrado: todas sus etapas llegaron a la meta."
+                        : ""),
               "Pedido actualizado",
             );
             volverAPedidosPlaneacion();

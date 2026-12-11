@@ -37,6 +37,7 @@ import {
   _estadoContador,
   _sentenciaRecalcularContador,
   _sincronizarEstadoPedido,
+  _pedidoEstaCompleto,
 } from "./d1-negocio.js";
 import { _pushSeguimientoYMarcar } from "./push-sheets.js";
 
@@ -598,13 +599,14 @@ function _valorDeLista(valor, lista, actual, difiere, mensaje) {
 async function _estadoPedido(env, pedido) {
   const { results: filas } = await env.DB.prepare(
     "SELECT sublinea, cliente, evento, clasificacion_proceso AS clasificacion, fecha, " +
-      "unidades_pedidas AS unidades FROM pedidos WHERE numero_pedido = ? ORDER BY sublinea",
+      "unidades_pedidas AS unidades, tipo FROM pedidos WHERE numero_pedido = ? ORDER BY sublinea",
   )
     .bind(pedido)
     .all();
   const { results: procesos } = await env.DB.prepare(
     "SELECT nombre_proceso AS nombre, unidades_hora_estandar AS estandar, " +
-      "COALESCE(link_procesos, '') AS link FROM procesos WHERE numero_pedido = ? ORDER BY id",
+      "COALESCE(link_procesos, '') AS link, COALESCE(etapa_ean, '') AS etapa, " +
+      "COALESCE(orden_etapa, 0) AS orden FROM procesos WHERE numero_pedido = ? ORDER BY id",
   )
     .bind(pedido)
     .all();
@@ -646,10 +648,14 @@ async function _estadoPedido(env, pedido) {
     fecha: String(f.fecha || ""),
     unidades: Number(f.unidades) || 0,
   }));
+  // etapa y orden (E1c, 11-12): vacío y 0 si no es etapa. Entran en la
+  // huella, así que reordenar o cambiar las etapas también cuenta como cambio.
   const procesosLimpios = procesos.map((p) => ({
     nombre: String(p.nombre),
     estandar: Number(p.estandar) || 0,
     link: String(p.link || "").trim(),
+    etapa: String(p.etapa || ""),
+    orden: Number(p.orden) || 0,
   }));
   const base = filasLimpias[0] || {};
   const difiere = (campo) =>
@@ -658,6 +664,7 @@ async function _estadoPedido(env, pedido) {
 
   return {
     existe: filasLimpias.length > 0,
+    porEtapas: filas.some((f) => f.tipo === "etapas"),
     soloEnValidacion: filasLimpias.length === 0 && eanes.length > 0,
     filas: filasLimpias,
     cliente: base.cliente || "",
@@ -711,8 +718,7 @@ function _errorPedidoNoEditable(pedido, estado) {
 const PREFIJO_ETAPA = "ETAPA";
 const MSG_PEDIDO_ETAPAS_EAN =
   "Es un pedido por etapas: sus filas de unidades las maneja la app. Aquí no se agregan, editan ni eliminan EAN.";
-const MSG_PEDIDO_ETAPAS_EDITAR =
-  "Editar un pedido por etapas todavía no está disponible. Si tiene un error y no tiene registros, elimínalo y créalo de nuevo.";
+
 
 async function _esPedidoPorEtapas(env, pedido) {
   const fila = await env.DB.prepare(
@@ -721,6 +727,92 @@ async function _esPedidoPorEtapas(env, pedido) {
     .bind(pedido)
     .first();
   return !!fila;
+}
+
+// E1c (11-12): el número de etapa más alto que ha usado el pedido, en sus
+// filas de Validación, sus procesos o sus registros (anulados incluidos). Una
+// etapa nueva toma el siguiente: un código con registros nunca se repite.
+async function _maxCodigoEtapa(env, pedido) {
+  const { results } = await env.DB.prepare(
+    "SELECT ean_producto AS c FROM validacion_eanes WHERE numero_pedido = ?1 AND ean_producto LIKE 'ETAPA%' " +
+      "UNION SELECT etapa_ean FROM procesos WHERE numero_pedido = ?1 AND etapa_ean LIKE 'ETAPA%' " +
+      "UNION SELECT ean FROM registros WHERE numero_pedido = ?1 AND ean LIKE 'ETAPA%'",
+  )
+    .bind(pedido)
+    .all();
+  return results.reduce((max, r) => {
+    const n = Number(String(r.c).slice(PREFIJO_ETAPA.length));
+    return Number.isInteger(n) && n > max ? n : max;
+  }, 0);
+}
+
+// E1c (11-12): cómo quedan las etapas al editar un pedido por etapas.
+// procesos: la lista nueva, en orden, con cuenta (true si es etapa). Las
+// etapas se numeran en el orden de la lista; un proceso que ya era etapa
+// conserva su código (queda en sus registros) y uno que pasa a serlo recibe
+// ETAPA{máx+1}. Cambiar si cuenta solo se permite sin registros. Escribe
+// etapaEan y orden en cada proceso de la lista y devuelve qué cambia.
+function _planEtapas(actual, procesos, maxCodigo) {
+  const n = _normalizarPedido;
+  const antesPorClave = new Map(actual.procesos.map((p) => [n(p.nombre), p]));
+  let siguiente = maxCodigo;
+  let orden = 0;
+  const nuevas = []; // procesos que pasan a ser etapa (nuevos o ya del pedido)
+  const actualizar = []; // procesos del pedido cuya etapa u orden cambia
+  const cambiaCuenta = []; // procesos del pedido que pasan a contar o dejan de contar
+  procesos.forEach((p) => {
+    const antes = antesPorClave.get(n(p.nombre));
+    const eraEtapa = !!(antes && antes.etapa);
+    if (antes && p.cuenta !== eraEtapa) {
+      if (antes.registros > 0)
+        throw new Error(
+          'El proceso "' +
+            antes.nombre +
+            '" tiene registros: no se puede cambiar si cuenta unidades.',
+        );
+      cambiaCuenta.push(antes.nombre);
+    }
+    if (p.cuenta) {
+      orden++;
+      p.orden = orden;
+      p.etapaEan = eraEtapa ? antes.etapa : PREFIJO_ETAPA + ++siguiente;
+      if (!eraEtapa) nuevas.push(p);
+    } else {
+      p.orden = 0;
+      p.etapaEan = "";
+    }
+    if (antes && (antes.etapa !== p.etapaEan || antes.orden !== p.orden))
+      actualizar.push(p);
+  });
+  if (orden === 0)
+    throw new Error(
+      "Marca al menos un proceso como etapa (que cuenta unidades).",
+    );
+  const despuesPorClave = new Map(procesos.map((p) => [n(p.nombre), p]));
+  // Una etapa se quita si su proceso sale del pedido o deja de contar.
+  const quitadas = actual.procesos.filter((a) => {
+    if (!a.etapa) return false;
+    const d = despuesPorClave.get(n(a.nombre));
+    return !d || !d.cuenta;
+  });
+  const lista = (ps) =>
+    ps
+      .filter((p) => p.etapa || p.etapaEan)
+      .map((p) => ({
+        nombre: p.nombre,
+        etapa: p.etapaEan !== undefined ? p.etapaEan : p.etapa,
+        orden: p.orden,
+      }))
+      .sort((a, b) => a.orden - b.orden);
+  return {
+    nuevas,
+    quitadas,
+    actualizar,
+    cambiaCuenta,
+    cambian: nuevas.length > 0 || quitadas.length > 0 || actualizar.length > 0,
+    antes: lista(actual.procesos),
+    despues: lista(procesos.filter((p) => p.cuenta)),
+  };
 }
 
 // ---------------- F3b: escribir en los EAN de un pedido ----------------
@@ -2298,8 +2390,17 @@ export const accionesPlaneacion = {
     if (!pedido) throw new Error("Falta el número de pedido.");
     const estado = await _estadoPedido(env, pedido);
     if (!estado.existe) throw _errorPedidoNoEditable(pedido, estado);
-    if (await _esPedidoPorEtapas(env, pedido))
-      throw new Error(MSG_PEDIDO_ETAPAS_EDITAR);
+    // Por etapas (E1c, 11-12): si se cerró con justificación, sus etapas
+    // quedan fijas (la justificación ya no cuadraría), como sus EAN.
+    let justificado = false;
+    if (estado.porEtapas) {
+      const just = await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM justificaciones WHERE pedido = ?",
+      )
+        .bind(pedido)
+        .first();
+      justificado = just.n > 0;
+    }
     const formulario = await accionesPlaneacion.obtenerFormularioPedido(
       {},
       env,
@@ -2318,11 +2419,14 @@ export const accionesPlaneacion = {
         fecha: estado.fecha,
         unidadesPedidas: estado.unidadesPedidas,
         unidadesEditables: estado.unidadesEditables,
+        porEtapas: estado.porEtapas,
+        justificado,
         sublineas: estado.sublineas,
         procesos: estado.procesos.map((p) => {
           const c = catalogo.get(_normalizarPedido(p.nombre));
           return {
             ...p,
+            cuenta: !!p.etapa,
             enCatalogo: !!c,
             activo: !!(c && c.activo),
             estandarCatalogo: c ? c.estandar : null,
@@ -2355,8 +2459,7 @@ export const accionesPlaneacion = {
 
     const actual = await _estadoPedido(env, pedido);
     if (!actual.existe) throw _errorPedidoNoEditable(pedido, actual);
-    if (await _esPedidoPorEtapas(env, pedido))
-      throw new Error(MSG_PEDIDO_ETAPAS_EDITAR);
+    const porEtapas = actual.porEtapas;
 
     // --- Cliente: si no cambia se conserva (aunque esté inactivo o escrito
     // distinto); si cambia, debe ser un cliente activo de la tabla ---
@@ -2453,6 +2556,9 @@ export const accionesPlaneacion = {
     const subQuitadas = actual.sublineas.filter(
       (s) => !vistasSub.has(_normalizarPedido(s.sublinea)),
     );
+    // Por etapas (E1c, 11-12): sus filas de etapa van con esa sublínea.
+    if (porEtapas && (subNuevas.length || subQuitadas.length))
+      throw new Error("En un pedido por etapas la sublínea no se cambia.");
     const subConEan = subQuitadas.find((s) => s.eanes > 0);
     if (subConEan)
       throw new Error(
@@ -2477,15 +2583,17 @@ export const accionesPlaneacion = {
         throw new Error(
           'El proceso "' + _limpiar(p.nombre) + '" está repetido.',
         );
+      // cuenta: solo pesa en un pedido por etapas (E1c, 11-12).
+      const cuenta = porEtapas && p.cuenta === true;
       const existente = clave && procActuales.get(clave);
       if (existente) {
         vistosProc.add(clave);
-        procesos.push({ ...existente, estado: "igual" });
+        procesos.push({ ...existente, estado: "igual", cuenta });
         return;
       }
       const c = _procesoDelCatalogo(p, catalogo);
       vistosProc.add(c.clave);
-      procesos.push({ ...c, estado: "nuevo" });
+      procesos.push({ ...c, estado: "nuevo", cuenta });
     });
     if (procesos.length === 0)
       throw new Error("El pedido debe tener al menos un proceso.");
@@ -2502,6 +2610,27 @@ export const accionesPlaneacion = {
           procConRegistros.nombre +
           '" tiene registros: no se puede quitar.',
       );
+
+    // --- Etapas (E1c, 11-12): agregar, quitar sin registros, cambiar si
+    // cuenta sin registros y reordenar. La meta es la de siempre (unidades
+    // pedidas) y no se cambia. Si el pedido se justificó, quedan fijas ---
+    const etapas = porEtapas
+      ? _planEtapas(actual, procesos, await _maxCodigoEtapa(env, pedido))
+      : null;
+    const etapasCambian = !!(etapas && etapas.cambian);
+    if (etapasCambian) {
+      const just = await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM justificaciones WHERE pedido = ?",
+      )
+        .bind(pedido)
+        .first();
+      if (just.n > 0)
+        throw new Error(
+          "El pedido " +
+            pedido +
+            " se cerró con justificación: sus etapas no se pueden cambiar.",
+        );
+    }
 
     // --- Qué cambió ---
     const datosCambian = actual.filas.some(
@@ -2524,7 +2653,8 @@ export const accionesPlaneacion = {
       subNuevas.length > 0 ||
       subQuitadas.length > 0 ||
       procNuevos.length > 0 ||
-      procQuitados.length > 0;
+      procQuitados.length > 0 ||
+      etapasCambian;
     if (!hayCambios) return { success: true, pedido, sinCambios: true };
 
     if (String(datos.huella || "") !== actual.huella)
@@ -2560,6 +2690,10 @@ export const accionesPlaneacion = {
     });
     if (procNuevos.length) despues.procesosAgregados = procNuevos.map(_proc);
     if (procQuitados.length) antes.procesosQuitados = procQuitados.map(_proc);
+    if (etapasCambian) {
+      antes.etapas = etapas.antes;
+      despues.etapas = etapas.despues;
+    }
 
     // --- Guarda: el pedido sigue existiendo, ninguna sublínea que se quita
     // recibió un EAN y ningún proceso que se quita recibió un registro entre
@@ -2580,6 +2714,28 @@ export const accionesPlaneacion = {
         " OR EXISTS(SELECT 1 FROM registros WHERE numero_pedido = ? " +
         "AND proceso IN (SELECT value FROM json_each(?)))";
       binds.push(pedido, procJson);
+    }
+    // Etapas: ninguna que se quita recibió registros, ningún proceso que
+    // cambia si cuenta recibió registros, no se justificó y los códigos nuevos
+    // siguen libres.
+    if (etapasCambian) {
+      condicion +=
+        " OR EXISTS(SELECT 1 FROM registros WHERE numero_pedido = ? " +
+        "AND ean IN (SELECT value FROM json_each(?)))" +
+        " OR EXISTS(SELECT 1 FROM registros WHERE numero_pedido = ? " +
+        "AND proceso IN (SELECT value FROM json_each(?)))" +
+        " OR EXISTS(SELECT 1 FROM justificaciones WHERE pedido = ?)" +
+        " OR EXISTS(SELECT 1 FROM validacion_eanes WHERE numero_pedido = ? " +
+        "AND ean_producto IN (SELECT value FROM json_each(?)))";
+      binds.push(
+        pedido,
+        JSON.stringify(etapas.quitadas.map((p) => p.etapa)),
+        pedido,
+        JSON.stringify(etapas.cambiaCuenta),
+        pedido,
+        pedido,
+        JSON.stringify(etapas.nuevas.map((p) => p.etapaEan)),
+      );
     }
     const guardaCatalogo = procNuevos.length
       ? _guardaCatalogo(procNuevos)
@@ -2644,11 +2800,53 @@ export const accionesPlaneacion = {
     procNuevos.forEach((p) =>
       lote.push(
         env.DB.prepare(
-          "INSERT INTO procesos (nombre_proceso, unidades_hora_estandar, numero_pedido, link_procesos) " +
-            "VALUES (?, ?, ?, ?)",
-        ).bind(p.nombre, p.estandar, pedido, p.link),
+          "INSERT INTO procesos (nombre_proceso, unidades_hora_estandar, numero_pedido, link_procesos, etapa_ean, orden_etapa) " +
+            "VALUES (?, ?, ?, ?, ?, ?)",
+        ).bind(
+          p.nombre,
+          p.estandar,
+          pedido,
+          p.link,
+          p.etapaEan || "",
+          p.orden || 0,
+        ),
       ),
     );
+    // Etapas (E1c): los procesos que ya estaban toman su etapa y orden nuevos;
+    // las filas de las etapas que salen se borran (no tienen registros) y las
+    // nuevas nacen con la meta de siempre, en la sublínea del pedido.
+    if (etapasCambian) {
+      const ahoraEtapas = _ahoraISO();
+      etapas.actualizar.forEach((p) =>
+        lote.push(
+          env.DB.prepare(
+            "UPDATE procesos SET etapa_ean = ?, orden_etapa = ? " +
+              "WHERE numero_pedido = ? AND nombre_proceso = ?",
+          ).bind(p.etapaEan, p.orden, pedido, p.nombre),
+        ),
+      );
+      if (etapas.quitadas.length)
+        lote.push(
+          env.DB.prepare(
+            "DELETE FROM validacion_eanes WHERE numero_pedido = ? " +
+              "AND ean_producto IN (SELECT value FROM json_each(?))",
+          ).bind(pedido, JSON.stringify(etapas.quitadas.map((p) => p.etapa))),
+        );
+      etapas.nuevas.forEach((p) =>
+        lote.push(
+          env.DB.prepare(
+            "INSERT INTO validacion_eanes (numero_pedido, ean_producto, sublinea, unidades_totales, sin_limite, actualizado_en) " +
+              "VALUES (?, ?, ?, ?, 0, ?)",
+          ).bind(
+            pedido,
+            p.etapaEan,
+            actual.sublineas[0].sublinea,
+            actual.unidadesPedidas,
+            ahoraEtapas,
+          ),
+        ),
+      );
+    }
     // Los registros se reescriben en la hoja con la reconciliación de 10 min
     // (anulado_sincronizado_sheets = 0), sin envío inmediato.
     let indiceRegistros = -1;
@@ -2670,6 +2868,11 @@ export const accionesPlaneacion = {
         ),
       );
     }
+
+    // Para avisar si el pedido se reabre o se cierra con el cambio de etapas.
+    const cerradoAntes = etapasCambian
+      ? await _pedidoEstaCompleto(env, pedido)
+      : false;
 
     let resultados;
     try {
@@ -2705,8 +2908,14 @@ export const accionesPlaneacion = {
 
     // Pedido cerrado: su fila de "Seguimiento paquetes" muestra
     // "Sublínea - Cliente". Si falla, el cambio del pedido ya quedó.
+    // Con etapas que cambian, _trasCambioEan sincroniza el estado (reabre o
+    // cierra) y refresca la fila de Seguimiento, incluido el cliente.
     let seguimientoActualizado = false;
-    if (clienteCambia) {
+    let efecto = "";
+    if (etapasCambian) {
+      const completo = await _trasCambioEan(env, ctx, pedido);
+      efecto = completo === null ? "" : _efectoCierre(cerradoAntes, completo);
+    } else if (clienteCambia) {
       try {
         const seg = await env.DB.prepare(
           "SELECT vigente FROM seguimiento_paquetes WHERE numero_pedido = ?",
@@ -2737,8 +2946,13 @@ export const accionesPlaneacion = {
         sublineasQuitadas: subQuitadas.map((s) => s.sublinea),
         procesosAgregados: procNuevos.map((p) => p.nombre),
         procesosQuitados: procQuitados.map((p) => p.nombre),
+        etapasAgregadas: etapasCambian ? etapas.nuevas.map((p) => p.nombre) : [],
+        etapasQuitadas: etapasCambian
+          ? etapas.quitadas.map((p) => p.nombre)
+          : [],
         registrosActualizados,
       },
+      efecto,
       seguimientoActualizado,
     };
   },
