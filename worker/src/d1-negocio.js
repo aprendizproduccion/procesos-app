@@ -1281,38 +1281,6 @@ export function _validarFechaRegistro(fechaPayload) {
   return valor;
 }
 
-// Un lote del administrador no puede empezar más de MARGEN_INICIO_FUTURO_MIN
-// después de la hora actual en la fecha elegida: casi siempre es la fecha
-// equivocada. Después de medianoche el formulario ofrecía "hoy" y el turno de
-// anoche quedó con la fecha del día siguiente (11-12). La hora fin sí puede ser
-// futura (p. ej. "Apoyo Supernumerarios" de 06:00 a 15:00 cargado a las 06:30).
-const MARGEN_INICIO_FUTURO_MIN = 60;
-
-export function _validarInicioNoFuturo(fecha, horaInicio) {
-  const hIni = String(horaInicio == null ? "" : horaInicio).trim();
-  if (!PATRON_HORA.test(hIni)) return; // el formato lo revisa otra validación
-  const ahora = _fechaHoraBogota(); // "AAAA-MM-DD HH:MM"
-  const limite = new Date(
-    Date.parse(ahora.replace(" ", "T") + ":00Z") +
-      MARGEN_INICIO_FUTURO_MIN * 60000,
-  )
-    .toISOString()
-    .slice(0, 16)
-    .replace("T", " ");
-  if (fecha + " " + hIni <= limite) return;
-  const ayer = new Date(fecha + "T00:00:00Z");
-  ayer.setUTCDate(ayer.getUTCDate() - 1);
-  throw new Error(
-    "La hora de inicio (" +
-      hIni +
-      ") del " +
-      fecha +
-      " todavía no ha llegado. Si el trabajo es del turno de anoche, cambia la fecha del registro a " +
-      ayer.toISOString().slice(0, 10) +
-      ".",
-  );
-}
-
 // formatToParts en vez de .format() para controlar el orden exacto del string
 // y no depender de cómo el runtime arme el formato "en-CA" con hora incluida.
 // Acepta una fecha/ISO opcional para reformatear un valor ya guardado en D1

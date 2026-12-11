@@ -27,7 +27,6 @@ import {
   _pedidoEstaCompleto,
   _fechaHoyBogota,
   _validarFechaRegistro,
-  _validarInicioNoFuturo,
   _ahoraISO,
   _revertirReserva,
   _recalcularContadorValidacion,
@@ -238,7 +237,6 @@ export const accionesEscritura = {
       const tasaEstandar = procesoValidado.unidadesHora;
       const loteId = crypto.randomUUID();
       const fecha = _validarFechaRegistro(payload.fecha);
-      _validarInicioNoFuturo(fecha, hIni);
       const ahora = _ahoraISO();
 
       const unidadesPorOperario = _repartirEntero(total, n);
