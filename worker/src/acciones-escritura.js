@@ -20,12 +20,14 @@ import {
   _bindsFinesJornada,
   _limiteEnvio,
   _turnoComunCruza,
+  _nombresSinTurnoQueCruza,
   _calcularMetricasProduccion,
   _validarCodigosSobrantes,
   _marcarPedidoIniciado,
   _pedidoEstaCompleto,
   _fechaHoyBogota,
   _validarFechaRegistro,
+  _validarInicioNoFuturo,
   _ahoraISO,
   _revertirReserva,
   _recalcularContadorValidacion,
@@ -204,14 +206,21 @@ export const accionesEscritura = {
       let turnoLote = null;
       if (patronHora.test(hIni) && patronHora.test(hFin) && hFin < hIni) {
         turnoLote = await _turnoComunCruza(env, operarios);
-        if (!turnoLote)
+        if (!turnoLote) {
+          const faltan = await _nombresSinTurnoQueCruza(env, operarios);
           throw new Error(
             "La hora de fin (" +
               hFin +
               ") es anterior a la de inicio (" +
               hIni +
-              "). Si el trabajo cruzó la medianoche, todos los operarios del lote deben tener un turno que la cruce (en Usuarios); si no, revisa si las horas quedaron invertidas.",
+              "). " +
+              (faltan.length > 0
+                ? "Si el trabajo cruzó la medianoche, estas personas no tienen un turno que la cruce (en Usuarios): " +
+                  faltan.join(", ") +
+                  ". Quítalas del lote o corrige su turno; si no, revisa si las horas quedaron invertidas."
+                : "Si el trabajo cruzó la medianoche, todos los operarios del lote deben tener un turno que la cruce (en Usuarios); si no, revisa si las horas quedaron invertidas."),
           );
+        }
       }
 
       // Sin tope de duración: coherente con la edición y con el flujo operario.
@@ -229,6 +238,7 @@ export const accionesEscritura = {
       const tasaEstandar = procesoValidado.unidadesHora;
       const loteId = crypto.randomUUID();
       const fecha = _validarFechaRegistro(payload.fecha);
+      _validarInicioNoFuturo(fecha, hIni);
       const ahora = _ahoraISO();
 
       const unidadesPorOperario = _repartirEntero(total, n);
