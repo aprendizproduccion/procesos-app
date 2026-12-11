@@ -33,7 +33,11 @@ import {
 } from "./d1-negocio.js";
 
 import { _aplicarCascadaSinFallar, _trasCascada } from "./acciones-escritura.js";
-import { _pushParoNuevoYMarcar, _eliminarFilaParoSheets } from "./push-sheets.js";
+import {
+  _pushParoNuevoYMarcar,
+  _pushParoActualizadoYMarcar,
+  _eliminarFilaParoSheets,
+} from "./push-sheets.js";
 
 const TIPOS = ["paro", "permiso"];
 const PATRON_HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -211,6 +215,16 @@ function _cruces(items, horaInicio, horaFin, turnoOp) {
       k(horaInicio) < k(it.horaFinal) &&
       k(horaFin) > k(it.horaInicio),
   );
+}
+
+// El paro con el nombre de su motivo (editar y obtener para editar).
+function _leerParo(env, id) {
+  return env.DB.prepare(
+    "SELECT p.*, m.nombre AS motivo FROM paros p " +
+      "JOIN motivos_paro m ON m.id = p.motivo_id WHERE p.id = ?",
+  )
+    .bind(id)
+    .first();
 }
 
 async function _motivosActivos(env) {
@@ -763,6 +777,201 @@ export const accionesParos = {
     }
 
     ctx.waitUntil(_eliminarFilaParoSheets(env, paro.id));
+    const aplicados = await _aplicarCascadaSinFallar(env, plan.cambios);
+    const cadenaAjustada = await _trasCascada(env, ctx, aplicados, []);
+    return { success: true, id: paro.id, cadenaAjustada };
+  },
+
+  // El paro y los motivos para el modal de edición (Envíos y Editar
+  // registros). Si su motivo ya está inactivo, va al final de su lista para
+  // que se pueda editar lo demás sin cambiarlo.
+  async obtenerParoParaEditar(datos, env) {
+    const id = Number(datos.id);
+    if (!Number.isInteger(id) || id <= 0) throw new Error("Falta el paro a editar.");
+    const paro = await _leerParo(env, id);
+    if (!paro) {
+      return {
+        success: false,
+        message: "Este paro ya no existe (otra persona pudo eliminarlo). Actualiza la lista.",
+      };
+    }
+    const motivos = await _motivosActivos(env);
+    const lista = motivos[paro.tipo];
+    if (lista && !lista.some((m) => m.id === paro.motivo_id)) {
+      lista.push({ id: paro.motivo_id, nombre: paro.motivo + " (inactivo)" });
+    }
+    return {
+      success: true,
+      paro: {
+        id: paro.id,
+        fecha: paro.fecha,
+        operario: paro.operario,
+        tipo: paro.tipo,
+        motivoId: paro.motivo_id,
+        motivo: paro.motivo,
+        horaInicio: String(paro.hora_inicio || "").trim(),
+        horaFinal: String(paro.hora_final || "").trim(),
+        observacion: paro.observacion || "",
+        origen: paro.origen,
+        registradoPor: paro.registrado_por,
+      },
+      motivos,
+    };
+  },
+
+  // Editar un paro: tipo, motivo, horas y observación. La fecha y la persona
+  // no cambian (para eso se elimina y se registra de nuevo). Sin motivo de
+  // edición: queda la auditoría con el antes y el después. Sin `confirmar`:
+  // devuelve los ajustes de la cascada y los cruces con otros envíos del día
+  // (aviso, no bloqueo, como en Registrar por otro). Con `confirmar: true`:
+  // guarda solo si el paro sigue como se leyó y aplica la cascada.
+  async editarParo(datos, env, ctx, ip, sesion) {
+    const id = Number(datos.id);
+    if (!Number.isInteger(id) || id <= 0) throw new Error("Falta el paro a editar.");
+    const paro = await _leerParo(env, id);
+    if (!paro) {
+      throw new Error("Este paro ya no existe (otra persona pudo eliminarlo). Actualiza la lista.");
+    }
+
+    const tipo = _validarTipo(datos.tipo);
+    // El motivo que ya tenía vale aunque esté inactivo; uno nuevo, no.
+    const motivo =
+      Number(datos.motivoId) === paro.motivo_id && tipo === paro.tipo
+        ? { id: paro.motivo_id, nombre: paro.motivo }
+        : await _motivoValido(env, datos.motivoId, tipo);
+    const observacion = _validarObservacion(datos.observacion);
+    const horaInicio = _validarHora(datos.horaInicio, "hora de inicio");
+    const horaFin = _validarHora(datos.horaFin, "hora de fin");
+    const inicioAntes = String(paro.hora_inicio || "").trim();
+    const finAntes = String(paro.hora_final || "").trim();
+
+    const cambianHoras = horaInicio !== inicioAntes || horaFin !== finAntes;
+    if (
+      !cambianHoras &&
+      tipo === paro.tipo &&
+      motivo.id === paro.motivo_id &&
+      observacion === (paro.observacion || "")
+    ) {
+      return { success: false, message: "No hay cambios para guardar." };
+    }
+
+    const turnoOp = await _turnoOperario(env, paro.cedula_operario);
+    const { duracionBrutaMin } = _calcularDuracionValidada(horaInicio, horaFin, 0, {
+      turno: turnoOp,
+    });
+
+    let plan = { conflicto: null, cambios: [] };
+    let cruces = [];
+    if (cambianHoras) {
+      plan = await _planCascadaRegistro(env, {
+        id: _idParoCadena(paro.id),
+        cedula: paro.cedula_operario,
+        antes: { fecha: paro.fecha, hora_inicio: inicioAntes, hora_final: finAntes },
+        despues: { fecha: paro.fecha, hora_inicio: horaInicio, hora_final: horaFin },
+      });
+      if (plan.conflicto) {
+        throw new Error(plan.conflicto.replace(/^Este registro/, "Este paro"));
+      }
+      // Cruces con las horas que quedarían: los envíos que la cascada
+      // recorre ya no se cruzan, así que se miden con su inicio nuevo.
+      const items = (
+        await _jornadaOperario(env, paro.cedula_operario, paro.fecha, turnoOp)
+      )
+        .filter((it) => !(it.clase !== "trabajo" && it.id === paro.id))
+        .map((it) => {
+          const c = plan.cambios.find((x) =>
+            it.clase === "trabajo" ? !x.esParo && x.id === it.id : x.esParo && x.paroId === it.id,
+          );
+          return c ? { ...it, horaInicio: c.horaInicio } : it;
+        });
+      cruces = _cruces(items, horaInicio, horaFin, turnoOp).map((it) => ({
+        descripcion: it.descripcion,
+        horaInicio: it.horaInicio,
+        horaFinal: it.horaFinal,
+      }));
+    }
+
+    const ajustes = plan.cambios.map((c) => ({
+      descripcion: c.esParo ? "Paro" : "Pedido " + c.pedido,
+      horaInicioAnterior: c.inicioAnterior,
+      horaInicio: c.horaInicio,
+      horaFinal: c.horaFinal,
+    }));
+    if (datos.confirmar !== true) {
+      return {
+        success: true,
+        requiereConfirmacion: true,
+        paro: { id: paro.id, operario: paro.operario, fecha: paro.fecha },
+        ajustes,
+        cruces,
+      };
+    }
+
+    // Auditoría y UPDATE en un batch, los dos solo si el paro sigue como se
+    // leyó. Si cambia la hora de inicio, el paro deja de ser automático
+    // (igual que editarRegistro): la cascada ya no lo vuelve a mover.
+    const condicion =
+      "SELECT 1 FROM paros WHERE id = ? AND hora_inicio = ? AND hora_final = ? " +
+      "AND tipo = ? AND motivo_id = ? AND observacion = ?";
+    const condBinds = [
+      paro.id,
+      paro.hora_inicio,
+      paro.hora_final,
+      paro.tipo,
+      paro.motivo_id,
+      paro.observacion,
+    ];
+    const despues = {
+      ...paro,
+      tipo,
+      motivo_id: motivo.id,
+      motivo: motivo.nombre,
+      hora_inicio: horaInicio,
+      hora_final: horaFin,
+      duracion_min: duracionBrutaMin,
+      observacion,
+    };
+    const resultados = await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO auditoria_catalogos (tabla, llave, accion, antes, despues, cedula, nombre, hecho_en) " +
+          "SELECT 'paros', ?, 'editar', ?, ?, ?, ?, ? WHERE EXISTS (" +
+          condicion +
+          ")",
+      ).bind(
+        String(paro.id),
+        JSON.stringify({ ...paro }),
+        JSON.stringify(despues),
+        sesion.cedula,
+        _nombreSesion(sesion),
+        _ahoraISO(),
+        ...condBinds,
+      ),
+      env.DB.prepare(
+        "UPDATE paros SET tipo = ?, motivo_id = ?, hora_inicio = ?, hora_final = ?, " +
+          "duracion_min = ?, observacion = ?, actualizar_sheets = 1, " +
+          // El CASE ve la hora_inicio de antes (SQLite evalúa el SET sobre la
+          // fila original).
+          "hora_inicio_auto = CASE WHEN TRIM(hora_inicio) = ? THEN hora_inicio_auto ELSE 0 END " +
+          "WHERE id = ? AND hora_inicio = ? AND hora_final = ? " +
+          "AND tipo = ? AND motivo_id = ? AND observacion = ?",
+      ).bind(
+        tipo,
+        motivo.id,
+        horaInicio,
+        horaFin,
+        duracionBrutaMin,
+        observacion,
+        horaInicio,
+        ...condBinds,
+      ),
+    ]);
+    if (resultados[1].meta.changes === 0) {
+      throw new Error(
+        "Este paro cambió o fue eliminado por otra persona. Actualiza la lista e intenta de nuevo.",
+      );
+    }
+
+    ctx.waitUntil(_pushParoActualizadoYMarcar(env, paro.id));
     const aplicados = await _aplicarCascadaSinFallar(env, plan.cambios);
     const cadenaAjustada = await _trasCascada(env, ctx, aplicados, []);
     return { success: true, id: paro.id, cadenaAjustada };

@@ -299,7 +299,43 @@ export const accionesLectura = {
       .bind(...binds)
       .all();
 
-    return { success: true, registros: results };
+    // Paros y permisos (tabla paros): solo al buscar por operario y/o fecha,
+    // porque un paro no tiene pedido, EAN, proceso, coordinador ni
+    // supernumerario. Se editan y eliminan con editarParo y eliminarParo, las
+    // mismas acciones de Paros y permisos.
+    let paros = [];
+    if (
+      (operarioTexto || fecha) &&
+      !pedido &&
+      !ean &&
+      !coordinador &&
+      !supernumerario &&
+      !proceso
+    ) {
+      let sqlParos =
+        "SELECT p.id, p.fecha, p.operario, p.tipo, m.nombre AS motivo, " +
+        "p.hora_inicio AS horaInicio, p.hora_final AS horaFinal, " +
+        "p.duracion_min AS duracionMin, p.observacion, p.origen, " +
+        "p.registrado_por AS registradoPor " +
+        "FROM paros p JOIN motivos_paro m ON m.id = p.motivo_id WHERE 1 = 1";
+      const bindsParos = [];
+      if (operarioTexto) {
+        sqlParos += " AND " + _sqlContiene("p.operario");
+        bindsParos.push(_normalizarTexto(operarioTexto));
+      }
+      if (fecha) {
+        sqlParos += " AND p.fecha = ?";
+        bindsParos.push(fecha);
+      }
+      sqlParos += " ORDER BY p.fecha DESC, p.hora_inicio ASC, p.id DESC LIMIT 100";
+      paros = (
+        await env.DB.prepare(sqlParos)
+          .bind(...bindsParos)
+          .all()
+      ).results;
+    }
+
+    return { success: true, registros: results, paros };
   },
 
   async obtenerSeguimientoPaquetes(datos, env) {

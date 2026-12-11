@@ -1049,7 +1049,7 @@ export function _planCadenaDia({ antes, despues, turno, x, fecha, info }) {
           " a " +
           c.hora_final +
           (c.esParo
-            ? ". Elimina primero ese paro en Paros y permisos."
+            ? ". Corrige o elimina primero ese paro."
             : ". Corrige o anula primero ese registro."),
         cambios: [],
       };
@@ -1096,7 +1096,7 @@ export function _planCadenaDia({ antes, despues, turno, x, fecha, info }) {
           " y quedaría inválido: " +
           err.message +
           (f.esParo
-            ? " Elimina primero ese paro en Paros y permisos."
+            ? " Corrige o elimina primero ese paro."
             : " Corrige o anula primero ese registro."),
         cambios: [],
       };

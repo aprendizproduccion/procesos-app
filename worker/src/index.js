@@ -69,6 +69,8 @@ const PERMISOS_POR_ACCION = {
   registrarParoPorOtro: ["supervisor"],
   obtenerEnviosParos: ["supervisor"],
   eliminarParo: ["supervisor"],
+  obtenerParoParaEditar: ["supervisor"],
+  editarParo: ["supervisor"],
   obtenerMotivosParoAdmin: ["supervisor"],
   guardarMotivoParo: ["supervisor"],
   ordenarMotivosParo: ["supervisor"],

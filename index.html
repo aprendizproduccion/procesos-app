@@ -902,7 +902,8 @@
         body.pl-escritorio #listaRegistrosEditar > .hint {
           grid-column: 1 / -1;
         }
-        body.pl-escritorio #listaRegistrosEditar > div[data-id] {
+        body.pl-escritorio #listaRegistrosEditar > div[data-id],
+        body.pl-escritorio #listaRegistrosEditar > div[data-paro-id] {
           display: flex;
           flex-direction: column;
           margin-bottom: 0 !important;
@@ -911,6 +912,10 @@
         body.pl-escritorio
           #listaRegistrosEditar
           > div[data-id]
+          > div:last-child,
+        body.pl-escritorio
+          #listaRegistrosEditar
+          > div[data-paro-id]
           > div:last-child {
           margin-top: auto !important;
           padding-top: 8px;
@@ -2456,6 +2461,10 @@
             </button>
           </div>
         </div>
+        <p class="hint" style="margin-top: 12px">
+          Los paros y permisos salen aquí cuando buscas solo por operario o
+          por fecha.
+        </p>
         <div id="edicionAlerta"></div>
         <div id="listaRegistrosEditar"></div>
       </div>
@@ -4220,6 +4229,54 @@
             Cancelar
           </button>
           <button type="button" id="modalParosBtn" onclick="confirmarModalParos()"></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Paros y permisos: editar (desde Envíos y desde Editar registros) -->
+    <div id="modalEditarParo" class="modal-overlay">
+      <div class="modal-box">
+        <h3 id="epTitulo">Editar paro</h3>
+        <p id="epResumen" class="hint" style="margin-top: 0"></p>
+        <div class="row2 row2-campos">
+          <div>
+            <label for="epTipo">Tipo</label>
+            <select id="epTipo" onchange="_pintarMotivosEditarParo()">
+              <option value="paro">Paro</option>
+              <option value="permiso">Permiso</option>
+            </select>
+          </div>
+          <div>
+            <label for="epMotivo">Motivo</label>
+            <select id="epMotivo" onchange="_cambioEditarParo()"></select>
+          </div>
+        </div>
+        <div class="row2 row2-campos">
+          <div>
+            <label for="epHoraInicio">Hora inicio</label>
+            <input id="epHoraInicio" type="time" oninput="_cambioEditarParo()" />
+          </div>
+          <div>
+            <label for="epHoraFin">Hora fin</label>
+            <input id="epHoraFin" type="time" oninput="_cambioEditarParo()" />
+          </div>
+        </div>
+        <label for="epObservacion">Observación (opcional)</label>
+        <textarea
+          id="epObservacion"
+          rows="2"
+          maxlength="300"
+          oninput="_cambioEditarParo()"
+        ></textarea>
+        <div id="epAvisos"></div>
+        <div id="epAlerta"></div>
+        <div class="row2" style="margin-top: 8px">
+          <button type="button" class="btn-gv-contorno" onclick="cerrarModalEditarParo()">
+            Cancelar
+          </button>
+          <button type="button" id="epBtnGuardar" onclick="guardarEditarParo()">
+            Guardar
+          </button>
         </div>
       </div>
     </div>
@@ -6607,7 +6664,7 @@
         })
           .then(function (res) {
             if (res.success) {
-              renderListaRegistrosEditar(res.registros);
+              renderListaRegistrosEditar(res.registros, res.paros);
             } else {
               registrosEditarActuales = [];
               listaDiv.innerHTML = "";
@@ -6626,16 +6683,32 @@
           });
       }
 
-      function renderListaRegistrosEditar(registros) {
+      function renderListaRegistrosEditar(registros, paros) {
         registrosEditarActuales = registros || [];
         const listaDiv = document.getElementById("listaRegistrosEditar");
-        if (!registros || registros.length === 0) {
+        // Paros y permisos (solo llegan al buscar por operario o fecha): en
+        // la misma lista, ordenados con los registros por fecha y hora.
+        const items = registrosEditarActuales
+          .map((r) => ({ esParo: false, fecha: r.fecha, hora: r.horaInicio, dato: r }))
+          .concat(
+            (paros || []).map((p) => ({ esParo: true, fecha: p.fecha, hora: p.horaInicio, dato: p })),
+          );
+        if (items.length === 0) {
           listaDiv.innerHTML =
             '<p class="hint">No hay registros con esos filtros.</p>';
           return;
         }
-        listaDiv.innerHTML = registros
-          .map(function (r) {
+        // Mismo orden que el backend: fecha descendente, hora ascendente.
+        items.sort(function (a, b) {
+          if (a.fecha !== b.fecha) return a.fecha < b.fecha ? 1 : -1;
+          const ha = String(a.hora || "");
+          const hb = String(b.hora || "");
+          return ha < hb ? -1 : ha > hb ? 1 : 0;
+        });
+        listaDiv.innerHTML = items
+          .map(function (it) {
+            if (it.esParo) return _tarjetaParoEdicion(it.dato);
+            const r = it.dato;
             const anulado = r.anulado === 1;
             const estiloCard = anulado
               ? "opacity:0.55; background:var(--gv-platinum);"
@@ -6676,6 +6749,32 @@
             );
           })
           .join("");
+      }
+
+      // Tarjeta de un paro o permiso en Editar registros: sin Anular (los
+      // paros se eliminan), con Eliminar y Editar como en Paros y permisos.
+      function _tarjetaParoEdicion(p) {
+        const id = Number(p.id);
+        const tipo = _tipoTextoParos(p.tipo);
+        const obs = p.observacion
+          ? `<div style="font-size:13px; color:#6b7280; margin-bottom:6px; font-style:italic;">Obs: ${escapeHtml(p.observacion)}</div>`
+          : "";
+        const quien =
+          p.origen === "administrativo"
+            ? "Registrado por " + p.registradoPor
+            : "Registrado por el operario";
+        return (
+          `<div data-paro-id="${id}" style="border:1px solid var(--gv-borde); border-left:4px solid var(--gv-aquamarine); border-radius:10px; padding:12px; margin-bottom:10px; background:var(--gv-superficie-alt); cursor:pointer;" onclick="abrirEditarParo(${id}, 'edicion')">` +
+          `<div style="font-size:13px; color:var(--gv-texto-suave); margin-bottom:4px;">${escapeHtml(tipo)} · ${escapeHtml(p.fecha)} · ${escapeHtml(p.horaInicio)}–${escapeHtml(p.horaFinal)}</div>` +
+          `<div style="font-weight:600; margin-bottom:2px; display:flex; align-items:center; gap:8px;">${escapeHtml(p.operario)} <span style="background:var(--gv-aquamarine); color:var(--gv-jet); font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; white-space:nowrap;">${escapeHtml(tipo.toUpperCase())}</span></div>` +
+          `<div style="font-size:13px; color:var(--gv-texto); margin-bottom:6px;">${escapeHtml(p.motivo)} · ${escapeHtml(_minTextoParos(p.duracionMin))}</div>` +
+          obs +
+          `<div style="font-size:12px; color:#6b7280; margin-top:4px;">${escapeHtml(quien)}</div>` +
+          `<div style="margin-top:8px; text-align:right; display:flex; gap:8px; justify-content:flex-end;">` +
+          `<button type="button" class="btn-gv-mini btn-gv-contorno" onclick="event.stopPropagation(); prepararEliminarParo(${id}, 'edicion')">Eliminar</button>` +
+          `<button type="button" class="btn-gv-mini" onclick="event.stopPropagation(); abrirEditarParo(${id}, 'edicion')">Editar</button>` +
+          `</div></div>`
+        );
       }
 
       function abrirModalEditar(id) {
@@ -7577,7 +7676,7 @@
           ppEnviosActuales
             .map(
               (p) =>
-                `<tr><td>${escapeHtml(_fechaTextoParos(p.fecha))}</td><td>${escapeHtml(p.operario)}<br><span class="hint">CC ${escapeHtml(p.cedula)}</span></td><td>${escapeHtml(_tipoTextoParos(p.tipo))}</td><td>${escapeHtml(p.motivo)}</td><td>${escapeHtml(p.horaInicio)}–${escapeHtml(p.horaFinal)}</td><td>${escapeHtml(_minTextoParos(p.duracionMin))}</td><td class="pp-obs">${escapeHtml(p.observacion || "")}</td><td>${p.origen === "administrativo" ? escapeHtml(p.registradoPor) : "El operario"}</td><td><button type="button" class="btn-gv-mini btn-gv-contorno" onclick="prepararEliminarParo(${Number(p.id)})">Eliminar</button></td></tr>`,
+                `<tr><td>${escapeHtml(_fechaTextoParos(p.fecha))}</td><td>${escapeHtml(p.operario)}<br><span class="hint">CC ${escapeHtml(p.cedula)}</span></td><td>${escapeHtml(_tipoTextoParos(p.tipo))}</td><td>${escapeHtml(p.motivo)}</td><td>${escapeHtml(p.horaInicio)}–${escapeHtml(p.horaFinal)}</td><td>${escapeHtml(_minTextoParos(p.duracionMin))}</td><td class="pp-obs">${escapeHtml(p.observacion || "")}</td><td>${p.origen === "administrativo" ? escapeHtml(p.registradoPor) : "El operario"}</td><td><div style="display:flex; gap:6px; justify-content:flex-end;"><button type="button" class="btn-gv-mini btn-gv-contorno" onclick="prepararEliminarParo(${Number(p.id)}, 'envios')">Eliminar</button><button type="button" class="btn-gv-mini" onclick="abrirEditarParo(${Number(p.id)}, 'envios')">Editar</button></div></td></tr>`,
             )
             .join("") +
           "</tbody></table>";
@@ -7660,13 +7759,13 @@
 
       // ---------------------------- eliminar paro ----------------------------
 
-      function prepararEliminarParo(id) {
+      function prepararEliminarParo(id, origen) {
         if (ppAdmOcupado) return;
         ppAdmOcupado = true;
         llamarAPI("eliminarParo", { id })
           .then(function (res) {
             if (res.sesionVencida) return;
-            if (!res.success) return _msgParos("ppAdmAlerta", "err", res.message);
+            if (!res.success) return _msgParos(_alertaOrigenParos(origen), "err", res.message);
             const p = res.paro;
             let cuerpo =
               `<p>Se eliminará el ${escapeHtml(_tipoTextoParos(p.tipo).toLowerCase())} de <strong>${escapeHtml(p.operario)}</strong> del ${escapeHtml(_fechaTextoParos(p.fecha))}: ${escapeHtml(p.motivo)}, de ${escapeHtml(p.horaInicio)} a ${escapeHtml(p.horaFinal)}.</p>` +
@@ -7684,20 +7783,208 @@
             }
             _abrirModalParos("Eliminar " + _tipoTextoParos(p.tipo).toLowerCase(), cuerpo, "Eliminar", true, function () {
               return llamarAPI("eliminarParo", { id, confirmar: true }).then(function (r) {
-                if (r.success) {
-                  buscarEnviosParos().then(function () {
-                    _msgParos("ppAdmAlerta", "ok", "Eliminado.");
-                  });
-                }
+                if (r.success) _recargarOrigenParos(origen, "Eliminado.");
                 return r;
               });
             });
           })
           .catch(function (err) {
-            _msgParos("ppAdmAlerta", "err", "Error de conexión: " + err.message);
+            _msgParos(_alertaOrigenParos(origen), "err", "Error de conexión: " + err.message);
           })
           .finally(function () {
             ppAdmOcupado = false;
+          });
+      }
+
+      // ----------------------------- editar paro -----------------------------
+      // Un solo modal y las mismas acciones para los dos lados: Envíos (origen
+      // "envios") y Editar registros (origen "edicion"). Solo cambia dónde se
+      // avisa y qué lista se vuelve a buscar al terminar.
+      const ppEdit = { id: null, origen: "", motivos: { paro: [], permiso: [] }, vistaPrevia: "" };
+
+      function _alertaOrigenParos(origen) {
+        return origen === "edicion" ? "edicionAlerta" : "ppAdmAlerta";
+      }
+
+      function _recargarOrigenParos(origen, texto) {
+        if (origen === "edicion") {
+          buscarRegistrosParaEditar();
+          _msgParos("edicionAlerta", "ok", texto);
+          return;
+        }
+        buscarEnviosParos().then(function () {
+          _msgParos("ppAdmAlerta", "ok", texto);
+        });
+      }
+
+      function abrirEditarParo(id, origen) {
+        if (ppAdmOcupado) return;
+        ppAdmOcupado = true;
+        _msgParos(_alertaOrigenParos(origen), "", "");
+        llamarAPI("obtenerParoParaEditar", { id })
+          .then(function (res) {
+            if (res.sesionVencida) return;
+            if (!res.success) return _msgParos(_alertaOrigenParos(origen), "err", res.message);
+            const p = res.paro;
+            ppEdit.id = p.id;
+            ppEdit.origen = origen;
+            ppEdit.motivos = res.motivos || { paro: [], permiso: [] };
+            ppEdit.vistaPrevia = "";
+            document.getElementById("epTitulo").textContent =
+              "Editar " + _tipoTextoParos(p.tipo).toLowerCase();
+            document.getElementById("epResumen").textContent =
+              p.operario +
+              " · " +
+              _fechaTextoParos(p.fecha) +
+              " · " +
+              (p.origen === "administrativo"
+                ? "Registrado por " + p.registradoPor
+                : "Registrado por el operario");
+            document.getElementById("epTipo").value = p.tipo;
+            document.getElementById("epMotivo").innerHTML = "";
+            _pintarMotivosEditarParo();
+            document.getElementById("epMotivo").value = String(p.motivoId);
+            document.getElementById("epHoraInicio").value = p.horaInicio;
+            document.getElementById("epHoraFin").value = p.horaFinal;
+            document.getElementById("epObservacion").value = p.observacion || "";
+            document.getElementById("epAvisos").innerHTML = "";
+            document.getElementById("epAlerta").innerHTML = "";
+            const btn = document.getElementById("epBtnGuardar");
+            btn.textContent = "Guardar";
+            btn.disabled = false;
+            document.getElementById("modalEditarParo").classList.add("visible");
+          })
+          .catch(function (err) {
+            _msgParos(_alertaOrigenParos(origen), "err", "Error de conexión: " + err.message);
+          })
+          .finally(function () {
+            ppAdmOcupado = false;
+          });
+      }
+
+      function _pintarMotivosEditarParo() {
+        const tipo = document.getElementById("epTipo").value;
+        const sel = document.getElementById("epMotivo");
+        const actual = sel.value;
+        const lista = ppEdit.motivos[tipo] || [];
+        sel.innerHTML =
+          '<option value="">Elige un motivo</option>' +
+          lista
+            .map((m) => `<option value="${Number(m.id)}">${escapeHtml(m.nombre)}</option>`)
+            .join("");
+        if (lista.some((m) => String(m.id) === actual)) sel.value = actual;
+        _cambioEditarParo();
+      }
+
+      // Cualquier cambio después de la vista previa la invalida: los avisos
+      // se borran y el botón vuelve a "Guardar".
+      function _cambioEditarParo() {
+        if (!ppEdit.vistaPrevia) return;
+        ppEdit.vistaPrevia = "";
+        document.getElementById("epAvisos").innerHTML = "";
+        document.getElementById("epBtnGuardar").textContent = "Guardar";
+      }
+
+      function cerrarModalEditarParo() {
+        document.getElementById("modalEditarParo").classList.remove("visible");
+        ppEdit.id = null;
+        ppEdit.vistaPrevia = "";
+      }
+
+      function _datosEditarParo() {
+        return {
+          id: ppEdit.id,
+          tipo: document.getElementById("epTipo").value,
+          motivoId: document.getElementById("epMotivo").value,
+          horaInicio: document.getElementById("epHoraInicio").value,
+          horaFin: document.getElementById("epHoraFin").value,
+          observacion: document.getElementById("epObservacion").value,
+        };
+      }
+
+      function _avisosEditarParo(res) {
+        let html = "";
+        if (res.ajustes && res.ajustes.length) {
+          html +=
+            '<div class="msg warn">Para no dejar el tiempo sin registrar, también cambia:<br>' +
+            res.ajustes
+              .map(
+                (a) =>
+                  `${escapeHtml(a.descripcion)} (${escapeHtml(a.horaInicioAnterior)}–${escapeHtml(a.horaFinal)}) pasará a empezar a las ${escapeHtml(a.horaInicio)}.`,
+              )
+              .join("<br>") +
+            "</div>";
+        }
+        if (res.cruces && res.cruces.length) {
+          html +=
+            '<div class="msg warn">Con estas horas se cruza con:<br>' +
+            res.cruces
+              .map(
+                (c) =>
+                  `${escapeHtml(c.descripcion)}, de ${escapeHtml(c.horaInicio)} a ${escapeHtml(c.horaFinal)}`,
+              )
+              .join("<br>") +
+            "</div>";
+        }
+        return html;
+      }
+
+      // Primero la vista previa: si no hay nada que avisar, guarda de una vez;
+      // si hay ajustes o cruces, los muestra y el segundo toque guarda.
+      function guardarEditarParo() {
+        const btn = document.getElementById("epBtnGuardar");
+        if (btn.disabled || !ppEdit.id) return;
+        const datos = _datosEditarParo();
+        if (!datos.motivoId) return _msgParos("epAlerta", "err", "Elige un motivo.");
+        if (!datos.horaInicio || !datos.horaFin) {
+          return _msgParos("epAlerta", "err", "Completa la hora de inicio y la de fin.");
+        }
+        const huella = JSON.stringify(datos);
+        const confirmar = ppEdit.vistaPrevia === huella;
+        const origen = ppEdit.origen;
+        let textoBoton = btn.textContent;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span>';
+        _msgParos("epAlerta", "", "");
+
+        const guardar = function () {
+          return llamarAPI("editarParo", Object.assign({}, datos, { confirmar: true })).then(
+            function (r) {
+              if (r.sesionVencida) return;
+              if (!r.success) return _msgParos("epAlerta", "err", r.message);
+              const n = (r.cadenaAjustada || []).length;
+              cerrarModalEditarParo();
+              _recargarOrigenParos(
+                origen,
+                "Guardado." +
+                  (n
+                    ? " También se ajustó la hora de inicio de " +
+                      (n === 1 ? "1 envío siguiente." : n + " envíos siguientes.")
+                    : ""),
+              );
+            },
+          );
+        };
+
+        (confirmar
+          ? guardar()
+          : llamarAPI("editarParo", datos).then(function (res) {
+              if (res.sesionVencida) return;
+              if (!res.success) return _msgParos("epAlerta", "err", res.message);
+              const avisos = _avisosEditarParo(res);
+              if (!avisos) return guardar();
+              ppEdit.vistaPrevia = huella;
+              document.getElementById("epAvisos").innerHTML =
+                avisos + '<p class="hint">Si está bien así, toca Confirmar y guardar.</p>';
+              textoBoton = "Confirmar y guardar";
+            })
+        )
+          .catch(function (err) {
+            _msgParos("epAlerta", "err", "Error de conexión: " + err.message + ". Intenta de nuevo.");
+          })
+          .finally(function () {
+            btn.disabled = false;
+            btn.textContent = textoBoton;
           });
       }
 
